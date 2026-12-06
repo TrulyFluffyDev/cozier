@@ -9,7 +9,9 @@ import {openFontsModal} from '../reducers/modals';
 
 import {connect} from 'react-redux';
 import {Theme} from '../lib/themes/index.js';
-import CostumeAddons from '../plus/costume-addons/addons.jsx';
+import ReactDOM from 'react-dom';
+// plus: loaded only when the costume editor opens (like scratch-paint itself)
+const DesignBar = React.lazy(() => import(/* webpackChunkName: "cozier-design" */ '../plus/vector/design-bar.jsx'));
 import {getState as getPlusState, subscribe as subscribePlus} from '../plus/store';
 import plusStyles from '../plus/plus.css';
 
@@ -20,16 +22,26 @@ class PaintEditorWrapper extends React.Component {
             'handleUpdateImage',
             'handleUpdateName',
             'handleUpdateFonts',
-            'fontInlineFn'
+            'fontInlineFn',
+            'ensureDesignHost',
+            'setPaintMain'
         ]);
         this.state = {
             fonts: this.props.vm.runtime.fontManager.getFonts(),
-            revision: getPlusState().costumeRevision || 0
+            revision: getPlusState().costumeRevision || 0,
+            designHost: null
         };
     }
     componentDidMount () {
         this.props.vm.runtime.fontManager.on('change', this.handleUpdateFonts);
         // plus: reload the paint editor when a costume Add-on changes the image
+        // plus: keep the design bar mounted inside the paint editor's toolbar area
+        this.designObserver = new MutationObserver(this.ensureDesignHost);
+        if (this.paintMain) {
+            this.observingPaintMain = true;
+            this.designObserver.observe(this.paintMain, {childList: true, subtree: true});
+        }
+        this.ensureDesignHost();
         this.unsubscribePlus = subscribePlus(s => {
             if ((s.costumeRevision || 0) !== this.state.revision) {
                 this.setState({revision: s.costumeRevision || 0});
@@ -38,6 +50,7 @@ class PaintEditorWrapper extends React.Component {
     }
     shouldComponentUpdate (nextProps, nextState) {
         return this.state.revision !== nextState.revision ||
+            this.state.designHost !== nextState.designHost ||
             this.props.imageId !== nextProps.imageId ||
             this.props.rtl !== nextProps.rtl ||
             this.props.name !== nextProps.name ||
@@ -45,9 +58,29 @@ class PaintEditorWrapper extends React.Component {
             this.props.customStageSize !== nextProps.customStageSize ||
             this.state.fonts !== nextState.fonts;
     }
+    componentDidUpdate () {
+        if (this.paintMain && !this.observingPaintMain) {
+            this.observingPaintMain = true;
+            this.designObserver.observe(this.paintMain, {childList: true, subtree: true});
+        }
+        this.ensureDesignHost();
+    }
     componentWillUnmount () {
         this.props.vm.runtime.fontManager.off('change', this.handleUpdateFonts);
         if (this.unsubscribePlus) this.unsubscribePlus();
+        if (this.designObserver) this.designObserver.disconnect();
+    }
+    setPaintMain (el) {
+        this.paintMain = el;
+    }
+    ensureDesignHost () {
+        const top = this.paintMain && this.paintMain.querySelector('[class*="paint-editor_editor-container-top_"]');
+        if (!top) return;
+        if (this.state.designHost && top.contains(this.state.designHost)) return;
+        const host = document.createElement('div');
+        host.dataset.plusDesignBar = 'true';
+        top.appendChild(host);
+        this.setState({designHost: host});
     }
     handleUpdateFonts () {
         this.setState({
@@ -89,7 +122,10 @@ class PaintEditorWrapper extends React.Component {
         const imageFormat = live ? live.dataFormat : this.props.imageFormat;
         return (
             <div className={plusStyles.paintHost}>
-                <div className={plusStyles.paintMain}>
+                <div
+                    className={plusStyles.paintMain}
+                    ref={this.setPaintMain}
+                >
                     <PaintEditor
                         key={this.state.revision}
                         {...componentProps}
@@ -106,7 +142,10 @@ class PaintEditorWrapper extends React.Component {
                         height={this.props.customStageSize.height}
                     />
                 </div>
-                <CostumeAddons vm={vm} />
+                {this.state.designHost ? ReactDOM.createPortal(
+                    <React.Suspense fallback={null}><DesignBar vm={vm} /></React.Suspense>,
+                    this.state.designHost
+                ) : null}
             </div>
         );
     }

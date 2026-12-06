@@ -9,8 +9,8 @@ import penInsetIconURL from './pen/pen-small.svg';
 
 import stageScreenshotsIconURL from './stage-screenshots/stage-screenshots.svg';
 import stageScreenshotsInsetIconURL from './stage-screenshots/stage-screenshots-small.svg';
-import devicesIconURL from './snowfall-devices/devices.svg';
-import devicesInsetIconURL from './snowfall-devices/devices-small.svg';
+import devicesIconURL from './cozier-devices/devices.svg';
+import devicesInsetIconURL from './cozier-devices/devices-small.svg';
 
 import videoSensingIconURL from './videoSensing/video-sensing.png';
 import videoSensingInsetIconURL from './videoSensing/video-sensing-small.svg';
@@ -116,7 +116,7 @@ export default [
     {
         // plus: ships with this editor
         name: 'Devices',
-        extensionId: 'snowfallDevices',
+        extensionId: 'cozierDevices',
         iconURL: devicesIconURL,
         insetIconURL: devicesInsetIconURL,
         description: 'Make one game work on phones, tablets, desktops and TVs.',

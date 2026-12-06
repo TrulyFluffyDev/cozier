@@ -23,8 +23,8 @@ const PREVIEW_CATEGORY = {
     'tv': 'tv'
 };
 
-const MARKER = '// _snowfall_devices_';
-const HEADER = 'SnowFall Mod: stage size for each device. Change it in Device preview.\n';
+const MARKER = '// _cozier_devices_';
+const HEADER = 'Cozier: stage size for each device. Change it in Device preview.\n';
 
 const isTouch = () => typeof window !== 'undefined' && (
     (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
@@ -99,7 +99,7 @@ const setProfiles = (vm, profiles) => {
         if (existing) {
             existing.text = text;
         } else {
-            const id = `snowfall-devices-${Math.random().toString(36)
+            const id = `cozier-devices-${Math.random().toString(36)
                 .slice(2)}`;
             stage.createComment(id, null, text, 0, 0, 360, 120, true);
         }

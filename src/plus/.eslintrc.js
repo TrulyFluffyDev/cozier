@@ -5,6 +5,8 @@ module.exports = {
         'react/jsx-no-bind': 'off',
         'react/jsx-max-props-per-line': 'off',
         'valid-jsdoc': 'off',
-        'no-undefined': 'off'
+        'no-undefined': 'off',
+        // crashes on `import * as` with this ESLint version
+        'import/namespace': 'off'
     }
 };

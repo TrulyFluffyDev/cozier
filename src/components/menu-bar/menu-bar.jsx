@@ -29,7 +29,8 @@ import {
     setState as setPlusState
 } from '../../plus/store';
 import plusStyles from '../../plus/plus.css';
-import snowfallLogo from '../../plus/assets/snowfall-logo.svg';
+import {toggleFocus} from '../../plus/look';
+import cozierLogo from '../../plus/assets/cozier-logo.png';
 import {APP_NAME, APP_FULL_NAME} from '../../lib/brand.js';
 
 const MOD_KEY = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
@@ -518,7 +519,7 @@ class MenuBar extends React.Component {
                             alt=""
                             className={plusStyles.brandLogo}
                             draggable={false}
-                            src={snowfallLogo}
+                            src={cozierLogo}
                         />
                         <span className={classNames(plusStyles.brandName, styles.collapsibleLabel)}>
                             {APP_NAME}
@@ -970,6 +971,18 @@ class MenuBar extends React.Component {
                                 <span aria-hidden="true">{'⌕'}</span>
                                 <span className={styles.collapsibleLabel}>{'Commands'}</span>
                                 <span className={plusStyles.menuCommandKbd}>{`${MOD_KEY} K`}</span>
+                            </div>
+                        </div>
+                    )}
+                    {this.props.isPlayerOnly ? null : (
+                        <div
+                            className={classNames(styles.menuBarItem, styles.hoverable)}
+                            title={`Focus mode: hide the stage so your code gets the full width (${MOD_KEY}+Shift+F)`}
+                            onClick={toggleFocus}
+                        >
+                            <div className={plusStyles.menuCommandButton}>
+                                <span aria-hidden="true">{'◧'}</span>
+                                <span className={styles.collapsibleLabel}>{'Focus'}</span>
                             </div>
                         </div>
                     )}

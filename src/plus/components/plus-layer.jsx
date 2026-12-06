@@ -9,6 +9,8 @@ import DevicePreview from './device-preview.jsx';
 import PopoutStage from './popout-stage.jsx';
 import {getAction, registerActions, setState, usePlusState} from '../store';
 import {getProfiles, detectCategory, clampSize} from '../devices';
+import {applyLookClasses, toggleFocus, toggleLook} from '../look';
+import '../look.css';
 
 import {activateTab, BLOCKS_TAB_INDEX, COSTUMES_TAB_INDEX, SOUNDS_TAB_INDEX} from '../../reducers/editor-tab';
 import {openExtensionLibrary, openSpriteLibrary, openSettingsModal} from '../../reducers/modals';
@@ -51,6 +53,15 @@ const PlusLayer = props => {
         });
     }, [theme]);
 
+    // Workspace look (optional refresh) and Focus mode
+    useEffect(() => {
+        applyLookClasses(plus, theme.isDark());
+    }, [plus.look, plus.focus, theme]);
+
+    useEffect(() => {
+        registerActions({toggleFocus, toggleLook});
+    }, []);
+
     // In the player, use the stage size saved for this kind of device (phone, tablet...)
     useEffect(() => {
         if (!isPlayerOnly) return;
@@ -68,6 +79,11 @@ const PlusLayer = props => {
         const onKeyDown = e => {
             const mod = e.ctrlKey || e.metaKey;
             const key = e.key && e.key.toLowerCase();
+            if (mod && e.shiftKey && !e.altKey && key === 'f') {
+                e.preventDefault();
+                toggleFocus();
+                return;
+            }
             if (mod && !e.altKey && (key === 'k' || (e.shiftKey && key === 'p'))) {
                 e.preventDefault();
                 e.stopPropagation();

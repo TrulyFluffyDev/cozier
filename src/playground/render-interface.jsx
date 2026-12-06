@@ -283,7 +283,7 @@ class Interface extends React.Component {
                                 <p>
                                     <FormattedMessage
                                         // eslint-disable-next-line max-len
-                                        defaultMessage="{APP_NAME} Mod is a Scratch editor built on TurboWarp: fast compiled projects, a command palette, text-to-blocks, device previews and more. Try it out by inputting a project ID or URL above or choosing a featured project below."
+                                        defaultMessage="{APP_NAME} is a cozy Scratch editor for indie game makers, built on TurboWarp: fast compiled projects, vector design tools, a command palette, text-to-blocks, device previews and more. Try it out by inputting a project ID or URL above or choosing a featured project below."
                                         description="Description of TurboWarp on the homepage"
                                         id="tw.home.description"
                                         values={{

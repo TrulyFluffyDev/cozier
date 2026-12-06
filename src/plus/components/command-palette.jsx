@@ -51,6 +51,8 @@ const buildCommands = ({vm, run}) => {
     add('Editor', 'Copy all scripts as text', () => run('copyAllScriptsAsText'));
     add('Editor', 'View this sprite’s code as text', () => setState({textBlocks: {mode: 'export', text: ''}}));
     add('Editor', 'Switch light / dark mode', () => run('toggleDarkMode'));
+    add('Editor', 'Focus mode: hide the stage to code full width', () => run('toggleFocus'), {keys: `${MOD}+Shift+F`});
+    add('Editor', 'Turn the Cozier look on / off', () => run('toggleLook'));
     add('Editor', 'Addon settings', () => run('addonSettings'));
     add('Editor', 'Advanced settings', () => run('advancedSettings'));
 

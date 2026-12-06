@@ -1,0 +1,104 @@
+/*
+ * "Cozier look": an optional refresh of the whole workspace. Calm navy surfaces (dark) or soft
+ * cool grays (light), rounded panels with small gaps, quieter borders. Scratch's layout stays the same.
+ * Turned on/off in Settings. !important is needed because theme colors are set inline on <html>.
+ */
+
+:global(html.cozier-look.cozier-dark) {
+    --ui-primary: #11141b !important;
+    --ui-secondary: #161a23 !important;
+    --ui-tertiary: #1d2230 !important;
+    --ui-white: #191d27 !important;
+    --ui-white-dim: #1d2230 !important;
+    --ui-modal-background: #191d27 !important;
+    --ui-modal-foreground: #e6e9f0 !important;
+    --ui-modal-header-background: #1f2431 !important;
+    --ui-modal-header-foreground: #e6e9f0 !important;
+    --ui-modal-overlay: rgba(6, 8, 12, 0.72) !important;
+    --ui-black-transparent: rgba(255, 255, 255, 0.075) !important;
+    --menu-bar-background: #11141b !important;
+    --menu-bar-foreground: #e6e9f0 !important;
+    --input-background: #11141b !important;
+    --popover-background: #1f2431 !important;
+    --text-primary: #e6e9f0 !important;
+    --assets-background: #161a23 !important;
+    --page-background: #11141b !important;
+}
+
+:global(html.cozier-look.cozier-light) {
+    --ui-primary: #eaf0f6 !important;
+    --ui-secondary: #f3f6fa !important;
+    --ui-tertiary: #e3e9f1 !important;
+    --ui-black-transparent: rgba(30, 50, 80, 0.12) !important;
+    --text-primary: #2a3343 !important;
+}
+
+/* Rounded panels with small gaps */
+:global(html.cozier-look) [class*="gui_body-wrapper_"] {
+    background: var(--ui-primary);
+}
+
+:global(html.cozier-look) [class*="gui_flex-wrapper_"] {
+    gap: 0.375rem;
+    padding: 0 0.375rem 0.375rem;
+    box-sizing: border-box;
+}
+
+:global(html.cozier-look) [class*="gui_blocks-wrapper_"] {
+    border-radius: 0 0.75rem 0.75rem 0.75rem;
+    border: 1px solid var(--ui-black-transparent);
+    overflow: hidden;
+}
+
+:global(html.cozier-look) [class*="gui_tab_"] {
+    border-radius: 0.625rem 0.625rem 0 0;
+    border-color: var(--ui-black-transparent);
+}
+
+:global(html.cozier-look) [class*="sprite-info_sprite-info_"] {
+    border-radius: 0.75rem 0.75rem 0 0;
+    border: 1px solid var(--ui-black-transparent);
+    border-bottom: none;
+}
+
+:global(html.cozier-look) [class*="sprite-selector_sprite-selector_"] {
+    border-radius: 0.75rem;
+    border-color: var(--ui-black-transparent);
+}
+
+:global(html.cozier-look) [class*="stage-selector_stage-selector_"] {
+    border-radius: 0.75rem;
+    border-color: var(--ui-black-transparent);
+}
+
+:global(html.cozier-look) [class*="stage_stage_"] {
+    border-radius: 0.75rem;
+}
+
+:global(html.cozier-look) [class*="sprite-selector-item_sprite-selector-item_"] {
+    border-radius: 0.625rem;
+}
+
+:global(html.cozier-look) [class*="menu-bar_menu-bar_"] {
+    border-bottom: 1px solid var(--ui-black-transparent);
+}
+
+:global(html.cozier-look.cozier-dark) [class*="menu-bar_menu-bar-item_"][class*="menu-bar_hoverable_"]:hover,
+:global(html.cozier-look.cozier-dark) [class*="menu-bar_menu-bar-item_"][class*="menu-bar_active_"] {
+    background-color: rgba(255, 255, 255, 0.07);
+    border-radius: 0.5rem;
+}
+
+/* Friendlier type in the chrome (blocks keep Scratch's font) */
+:global(html.cozier-look) [class*="menu-bar_menu-bar_"],
+:global(html.cozier-look) [class*="gui_tab_"],
+:global(html.cozier-look) [class*="sprite-info_sprite-info_"],
+:global(html.cozier-look) [class*="sprite-selector-item_sprite-name_"],
+:global(html.cozier-look) [class*="stage-selector_"] {
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+}
+
+/* Focus mode: hide the stage & sprite column so the code gets the whole width */
+:global(html.cozier-focus-code) [class*="gui_stage-and-target-wrapper_"] {
+    display: none !important;
+}

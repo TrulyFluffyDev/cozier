@@ -3,11 +3,11 @@ e.g. STAGE_DIMENSION_DEFAULTS in lib/screen-utils.js */
 
 $space: 0.5rem;
 
-$sprites-per-row: 5;
+$sprites-per-row: 6;
 
 /* plus: compact top bar (was 3rem) */
 $menu-bar-height: 2.25rem;
-$sprite-info-height: 5.5rem; /* plus: compact (was 6rem) */
+$sprite-info-height: 4.25rem; /* plus: compact (was 6rem) */
 $stage-menu-height: 2.25rem; /* plus: compact (was 2.75rem) */
 
 $library-header-height: 3.125rem;
