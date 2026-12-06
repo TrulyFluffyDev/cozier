@@ -100,6 +100,7 @@ class Stage extends React.Component {
             this.props.isFullScreen !== nextProps.isFullScreen ||
             this.props.isWindowFullScreen !== nextProps.isWindowFullScreen ||
             this.props.dimensions !== nextProps.dimensions ||
+            this.props.forcedDimensions !== nextProps.forcedDimensions ||
             this.state.question !== nextState.question ||
             this.props.micIndicator !== nextProps.micIndicator ||
             this.props.isStarted !== nextProps.isStarted ||
@@ -141,32 +142,39 @@ class Stage extends React.Component {
         cancelAnimationFrame(this.animationFrameId);
     }
     attachMouseEvents (canvas) {
-        document.addEventListener('mousemove', this.onMouseMove);
-        document.addEventListener('mouseup', this.onMouseUp);
-        document.addEventListener('touchmove', this.onMouseMove);
-        document.addEventListener('touchend', this.onMouseUp);
+        // plus: the canvas can live in another document (pop-out stage window)
+        const doc = canvas.ownerDocument || document;
+        this.eventDocument = doc;
+        doc.addEventListener('mousemove', this.onMouseMove);
+        doc.addEventListener('mouseup', this.onMouseUp);
+        doc.addEventListener('touchmove', this.onMouseMove);
+        doc.addEventListener('touchend', this.onMouseUp);
         canvas.addEventListener('mousedown', this.onMouseDown);
         canvas.addEventListener('touchstart', this.onMouseDown);
         canvas.addEventListener('wheel', this.onWheel);
         canvas.addEventListener('contextmenu', this.onContextMenu);
     }
     detachMouseEvents (canvas) {
-        document.removeEventListener('mousemove', this.onMouseMove);
-        document.removeEventListener('mouseup', this.onMouseUp);
-        document.removeEventListener('touchmove', this.onMouseMove);
-        document.removeEventListener('touchend', this.onMouseUp);
+        const doc = this.eventDocument || document;
+        doc.removeEventListener('mousemove', this.onMouseMove);
+        doc.removeEventListener('mouseup', this.onMouseUp);
+        doc.removeEventListener('touchmove', this.onMouseMove);
+        doc.removeEventListener('touchend', this.onMouseUp);
         canvas.removeEventListener('mousedown', this.onMouseDown);
         canvas.removeEventListener('touchstart', this.onMouseDown);
         canvas.removeEventListener('wheel', this.onWheel);
         canvas.removeEventListener('contextmenu', this.onContextMenu);
     }
     attachRectEvents () {
-        window.addEventListener('resize', this.updateRect);
-        window.addEventListener('scroll', this.updateRect);
+        const win = (this.canvas.ownerDocument && this.canvas.ownerDocument.defaultView) || window;
+        this.eventWindow = win;
+        win.addEventListener('resize', this.updateRect);
+        win.addEventListener('scroll', this.updateRect);
     }
     detachRectEvents () {
-        window.removeEventListener('resize', this.updateRect);
-        window.removeEventListener('scroll', this.updateRect);
+        const win = this.eventWindow || window;
+        win.removeEventListener('resize', this.updateRect);
+        win.removeEventListener('scroll', this.updateRect);
     }
     updateRect () {
         this.rect = this.canvas.getBoundingClientRect();
@@ -222,7 +230,7 @@ class Stage extends React.Component {
         if (this.state.mouseDown && this.state.isDragging) {
             // Editor drag style only updates the drag canvas, does full update at the end of drag
             // Non-editor drag style just updates the sprite continuously.
-            if (this.props.useEditorDragStyle) {
+            if (this.isEditorDrag()) {
                 this.positionDragCanvas(mousePosition[0], mousePosition[1]);
             } else {
                 const spritePosition = this.getScratchCoords(mousePosition[0], mousePosition[1]);
@@ -384,7 +392,7 @@ class Stage extends React.Component {
         const target = this.props.vm.runtime.getTargetById(targetId);
 
         // Do not start drag unless in editor drag mode or target is draggable
-        if (!(this.props.useEditorDragStyle || target.draggable)) return;
+        if (!(this.isEditorDrag() || target.draggable)) return;
 
         // Dragging always brings the target to the front
         target.goToFront();
@@ -399,7 +407,7 @@ class Stage extends React.Component {
             dragId: targetId,
             dragOffset: [offsetX, offsetY]
         });
-        if (this.props.useEditorDragStyle) {
+        if (this.isEditorDrag()) {
             // Extract the drawable art
             const drawableData = this.renderer.extractDrawableScreenSpace(drawableId);
             this.drawDragCanvas(drawableData, x, y);
@@ -418,7 +426,7 @@ class Stage extends React.Component {
                 dragId: null
             });
         };
-        if (this.props.useEditorDragStyle) {
+        if (this.isEditorDrag()) {
             // Need to sequence these actions to prevent flickering.
             const spriteInfo = {visible: true};
             // First update the sprite position if dropped in the stage.
@@ -437,6 +445,10 @@ class Stage extends React.Component {
         } else {
             commonStopDragActions();
         }
+    }
+    isEditorDrag () {
+        // plus: previews (pop-out window, device preview) behave like the player
+        return this.props.useEditorDragStyle && !this.props.forcedDimensions;
     }
     setDragCanvas (canvas) {
         this.dragCanvas = canvas;
@@ -458,6 +470,7 @@ class Stage extends React.Component {
                 onDoubleClick={this.handleDoubleClick}
                 onQuestionAnswered={this.handleQuestionAnswered}
                 {...props}
+                useEditorDragStyle={this.isEditorDrag()}
             />
         );
     }
@@ -477,6 +490,10 @@ Stage.propTypes = {
     isRtl: PropTypes.bool,
     isWindowFullScreen: PropTypes.bool,
     dimensions: PropTypes.arrayOf(PropTypes.number),
+    forcedDimensions: PropTypes.shape({
+        width: PropTypes.number,
+        height: PropTypes.number
+    }),
     isStarted: PropTypes.bool,
     micIndicator: PropTypes.bool,
     onActivateColorPicker: PropTypes.func,

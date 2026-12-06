@@ -19,6 +19,7 @@ const StageComponent = props => {
         canvas,
         customStageSize,
         dragRef,
+        forcedDimensions,
         isColorPicking,
         isFullScreen,
         isPlayerOnly,
@@ -35,8 +36,15 @@ const StageComponent = props => {
         ...boxProps
     } = props;
 
-    const stageDimensions = getStageDimensions(stageSize, customStageSize, isFullScreen);
-    const minWidth = getMinWidth(stageSize);
+    // plus: a host (pop-out window, device preview) can force an exact size
+    const stageDimensions = forcedDimensions ? {
+        width: Math.round(forcedDimensions.width),
+        height: Math.round(forcedDimensions.height),
+        widthDefault: customStageSize.width,
+        heightDefault: customStageSize.height,
+        scale: forcedDimensions.width / customStageSize.width
+    } : getStageDimensions(stageSize, customStageSize, isFullScreen);
+    const minWidth = forcedDimensions ? 0 : getMinWidth(stageSize);
     const transformStyle = stageDimensions.width < minWidth && !isFullScreen ? {
         transform: `translateX(${(minWidth - stageDimensions.width) / (isRtl ? -2 : 2)}px)`
     } : {};
@@ -48,7 +56,7 @@ const StageComponent = props => {
                     styles.stageWrapper,
                     {[styles.withColorPicker]: !isFullScreen && isColorPicking})}
                 onDoubleClick={onDoubleClick}
-                style={isPlayerOnly ? null : {
+                style={(isPlayerOnly || forcedDimensions) ? null : {
                     // add 2 because a 1px border is shown around each side of the stage
                     minWidth: `${minWidth + 2}px`
                 }}
@@ -158,6 +166,10 @@ StageComponent.propTypes = {
     overlay: PropTypes.instanceOf(Element).isRequired,
     colorInfo: Loupe.propTypes.colorInfo,
     dragRef: PropTypes.func,
+    forcedDimensions: PropTypes.shape({
+        width: PropTypes.number,
+        height: PropTypes.number
+    }),
     isColorPicking: PropTypes.bool,
     isFullScreen: PropTypes.bool.isRequired,
     isPlayerOnly: PropTypes.bool,

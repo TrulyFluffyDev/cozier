@@ -37,6 +37,7 @@ import TWRestorePointManager from '../../containers/tw-restore-point-manager.jsx
 import TWFontsModal from '../../containers/tw-fonts-modal.jsx';
 import TWUnknownPlatformModal from '../../containers/tw-unknown-platform-modal.jsx';
 import TWInvalidProjectModal from '../../containers/tw-invalid-project-modal.jsx';
+import PlusLayer from '../../plus/components/plus-layer.jsx';
 
 import {STAGE_SIZE_MODES, FIXED_WIDTH, UNCONSTRAINED_NON_STAGE_WIDTH} from '../../lib/layout-constants';
 import {resolveStageSize} from '../../lib/screen-utils';
@@ -222,6 +223,10 @@ const GUIComponent = props => {
                     ) : null}
                 </StageWrapper>
                 {alwaysEnabledModals}
+                <PlusLayer
+                    isPlayerOnly
+                    vm={vm}
+                />
             </React.Fragment>
         ) : (
             <Box
@@ -450,6 +455,10 @@ const GUIComponent = props => {
                     </Box>
                 </Box>
                 <DragLayer />
+                <PlusLayer
+                    isPlayerOnly={false}
+                    vm={vm}
+                />
             </Box>
         );
     }}</MediaQuery>);

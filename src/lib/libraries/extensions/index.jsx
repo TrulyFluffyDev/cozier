@@ -7,6 +7,9 @@ import musicInsetIconURL from './music/music-small.svg';
 import penIconURL from './pen/pen.png';
 import penInsetIconURL from './pen/pen-small.svg';
 
+import stageScreenshotsIconURL from './stage-screenshots/stage-screenshots.svg';
+import stageScreenshotsInsetIconURL from './stage-screenshots/stage-screenshots-small.svg';
+
 import videoSensingIconURL from './videoSensing/video-sensing.png';
 import videoSensingInsetIconURL from './videoSensing/video-sensing-small.svg';
 
@@ -96,6 +99,16 @@ export default [
             />
         ),
         tags: ['scratch'],
+        featured: true
+    },
+    {
+        // plus: ships with this editor
+        name: 'Stage Screenshots',
+        extensionId: 'stageScreenshots',
+        iconURL: stageScreenshotsIconURL,
+        insetIconURL: stageScreenshotsInsetIconURL,
+        description: 'Take pictures of the stage and use them as costumes or backdrops.',
+        tags: ['tw'],
         featured: true
     },
     {

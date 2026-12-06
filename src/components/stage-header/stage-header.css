@@ -39,6 +39,7 @@
 
 .stage-size-row {
     display: flex;
+    gap: 0.2rem;
 }
 
 .stage-size-toggle-group {
@@ -51,12 +52,10 @@
     border-radius: $form-radius;
 }
 
-[dir="ltr"] .stage-size-toggle-group,
 [dir="ltr"] .settings-button {
     margin-right: .2rem;
 }
 
-[dir="rtl"] .stage-size-toggle-group,
 [dir="rtl"] .settings-button {
     margin-left: .2rem;
 }

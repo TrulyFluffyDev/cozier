@@ -8,6 +8,7 @@ import {STAGE_DISPLAY_SIZES} from '../../lib/layout-constants.js';
 import StageHeader from '../../containers/stage-header.jsx';
 import Stage from '../../containers/stage.jsx';
 import Loader from '../loader/loader.jsx';
+import {PlusStagePlaceholder, useStageIsHome} from '../../plus/components/stage-extras.jsx';
 
 import styles from './stage-wrapper.css';
 
@@ -21,6 +22,8 @@ const StageWrapperComponent = function (props) {
         stageSize,
         vm
     } = props;
+    // plus: the stage may be shown in a pop-out window or device preview instead
+    const stageIsHome = useStageIsHome() || isFullScreen;
 
     return (
         <Box
@@ -43,11 +46,15 @@ const StageWrapperComponent = function (props) {
             </Box>
             <Box className={styles.stageCanvasWrapper}>
                 {
-                    isRendererSupported ?
+                    isRendererSupported ? (stageIsHome ?
                         <Stage
                             stageSize={stageSize}
                             vm={vm}
                         /> :
+                        <PlusStagePlaceholder
+                            isFullScreen={isFullScreen || isEmbedded}
+                            stageSize={stageSize}
+                        />) :
                         null
                 }
             </Box>

@@ -22,7 +22,10 @@ class DOMElementRenderer extends React.Component {
         this.container.appendChild(this.props.domElement);
     }
     componentWillUnmount () {
-        this.container.removeChild(this.props.domElement);
+        // plus: the element may already have moved to another host (pop-out stage, device preview)
+        if (this.props.domElement.parentNode === this.container) {
+            this.container.removeChild(this.props.domElement);
+        }
     }
     setContainer (c) {
         this.container = c;

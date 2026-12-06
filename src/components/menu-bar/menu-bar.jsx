@@ -23,6 +23,15 @@ import {MenuItem, MenuSection} from '../menu/menu.jsx';
 import ProjectTitleInput from './project-title-input.jsx';
 import AuthorInfo from './author-info.jsx';
 import SB3Downloader from '../../containers/sb3-downloader.jsx';
+import {
+    registerActions as registerPlusActions,
+    unregisterActions as unregisterPlusActions,
+    setState as setPlusState
+} from '../../plus/store';
+import plusStyles from '../../plus/plus.css';
+
+const MOD_KEY = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
+const openCommandPalette = () => setPlusState({paletteOpen: true});
 import DeletionRestorer from '../../containers/deletion-restorer.jsx';
 import TurboMode from '../../containers/turbo-mode.jsx';
 import MenuBarHOC from '../../containers/menu-bar-hoc.jsx';
@@ -106,7 +115,6 @@ import sharedMessages from '../../lib/shared-messages';
 
 import SeeInsideButton from './tw-see-inside.jsx';
 import {notScratchDesktop} from '../../lib/isScratchDesktop.js';
-import {APP_NAME} from '../../lib/brand.js';
 
 const ariaMessages = defineMessages({
     tutorials: {
@@ -232,9 +240,18 @@ class MenuBar extends React.Component {
     }
     componentDidMount () {
         document.addEventListener('keydown', this.handleKeyPress);
+        // plus: let the command palette run menu actions
+        registerPlusActions({
+            newProject: () => this.handleClickNew(),
+            openFile: () => this.props.onStartSelectingFileUpload && this.props.onStartSelectingFileUpload(),
+            saveProject: () => this.props.handleSaveProject && this.props.handleSaveProject(),
+            restorePoints: () => this.props.onClickRestorePoints && this.handleClickRestorePoints(),
+            addonSettings: () => this.props.onClickAddonSettings && this.props.onClickAddonSettings()
+        });
     }
     componentWillUnmount () {
         document.removeEventListener('keydown', this.handleKeyPress);
+        unregisterPlusActions(['newProject', 'openFile', 'saveProject', 'restorePoints', 'addonSettings']);
     }
     handleClickNew () {
         // if the project is dirty, and user owns the project, we will autosave.
@@ -927,6 +944,20 @@ class MenuBar extends React.Component {
                         )}
                     </div>
 
+                    {this.props.isPlayerOnly ? null : (
+                        <div
+                            className={classNames(styles.menuBarItem, styles.hoverable)}
+                            title={`Search commands, sprites, scripts and variables (${MOD_KEY}+K)`}
+                            onClick={openCommandPalette}
+                        >
+                            <div className={plusStyles.menuCommandButton}>
+                                <span aria-hidden="true">{'⌕'}</span>
+                                <span className={styles.collapsibleLabel}>{'Commands'}</span>
+                                <span className={plusStyles.menuCommandKbd}>{`${MOD_KEY} K`}</span>
+                            </div>
+                        </div>
+                    )}
+
                     <Divider className={styles.divider} />
 
                     {this.props.canEditTitle ? (
@@ -1011,27 +1042,7 @@ class MenuBar extends React.Component {
                             />
                         ) : []))}
                     </div>
-                    {/* tw: add a feedback button */}
-                    <div className={styles.menuBarItem}>
-                        <a
-                            className={styles.feedbackLink}
-                            href="https://scratch.mit.edu/users/GarboMuffin/#comments"
-                            rel="noopener noreferrer"
-                            target="_blank"
-                        >
-                            {/* todo: icon */}
-                            <Button className={styles.feedbackButton}>
-                                <FormattedMessage
-                                    defaultMessage="{APP_NAME} Feedback"
-                                    description="Button to give feedback in the menu bar"
-                                    id="tw.feedbackButton"
-                                    values={{
-                                        APP_NAME
-                                    }}
-                                />
-                            </Button>
-                        </a>
-                    </div>
+                    {/* plus: TurboWarp's feedback button removed (it pointed at TurboWarp's developer) */}
                 </div>
 
                 <div className={styles.accountInfoGroup}>
@@ -1087,6 +1098,7 @@ MenuBar.propTypes = {
     fileMenuOpen: PropTypes.bool,
     handleSaveProject: PropTypes.func,
     intl: intlShape,
+    isPlayerOnly: PropTypes.bool,
     isPlayerOnly: PropTypes.bool,
     isRtl: PropTypes.bool,
     isShared: PropTypes.bool,
@@ -1176,6 +1188,7 @@ const mapStateToProps = (state, ownProps) => {
         errorsMenuOpen: errorsMenuOpen(state),
         isPlayerOnly: state.scratchGui.mode.isPlayerOnly,
         isRtl: state.locales.isRtl,
+        isPlayerOnly: state.scratchGui.mode.isPlayerOnly,
         isUpdating: getIsUpdating(loadingState),
         isShowingProject: getIsShowingProject(loadingState),
         locale: state.locales.locale,

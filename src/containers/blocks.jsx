@@ -41,6 +41,7 @@ import {
     SOUNDS_TAB_INDEX
 } from '../reducers/editor-tab';
 import AddonHooks from '../addons/hooks.js';
+import {attachWorkspace as plusAttachWorkspace, detachWorkspace as plusDetachWorkspace} from '../plus/workspace.js';
 import LoadScratchBlocksHOC from '../lib/tw-load-scratch-blocks-hoc.jsx';
 import {findTopBlock} from '../lib/backpack/code-payload.js';
 import {gentlyRequestPersistentStorage} from '../lib/tw-persistent-storage.js';
@@ -166,6 +167,7 @@ class Blocks extends React.Component {
         );
         this.workspace = this.ScratchBlocks.inject(this.blocks, workspaceConfig);
         AddonHooks.blocklyWorkspace = this.workspace;
+        plusAttachWorkspace(this.ScratchBlocks, this.workspace, this.props.vm, () => this.props.toolboxXML);
 
         // Register buttons under new callback keys for creating variables,
         // lists, and procedures from extensions.
@@ -287,6 +289,7 @@ class Blocks extends React.Component {
     componentWillUnmount () {
         this.detachVM();
         this.unmounted = true;
+        plusDetachWorkspace(this.workspace);
         this.workspace.dispose();
         clearTimeout(this.toolboxUpdateTimeout);
 

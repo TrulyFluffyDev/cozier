@@ -22,6 +22,7 @@ import settingsIcon from './icon--settings.svg';
 import styles from './stage-header.css';
 
 import FullscreenAPI from '../../lib/tw-fullscreen-api';
+import {PlusStageButtons} from '../../plus/components/stage-extras.jsx';
 
 const messages = defineMessages({
     largeStageSizeMessage: {
@@ -207,6 +208,7 @@ const StageHeaderComponent = function (props) {
                         key="editor" // addons require the HTML element to be not be re-used by in-editor buttons
                     >
                         {stageControls}
+                        <PlusStageButtons className={styles.stageButton} />
                         <div>
                             <Button
                                 className={styles.stageButton}

@@ -1,0 +1,94 @@
+import PropTypes from 'prop-types';
+import React, {useEffect} from 'react';
+import {connect} from 'react-redux';
+
+import CommandPalette from './command-palette.jsx';
+import TextBlocksModal from './text-blocks-modal.jsx';
+import FindUsesPanel from './find-uses-panel.jsx';
+import DevicePreview from './device-preview.jsx';
+import PopoutStage from './popout-stage.jsx';
+import {getAction, registerActions, setState, usePlusState} from '../store';
+
+import {activateTab, BLOCKS_TAB_INDEX, COSTUMES_TAB_INDEX, SOUNDS_TAB_INDEX} from '../../reducers/editor-tab';
+import {openExtensionLibrary, openSpriteLibrary, openSettingsModal} from '../../reducers/modals';
+import {setFullScreen} from '../../reducers/mode';
+import {setStageSize} from '../../reducers/stage-size';
+import {setTheme} from '../../reducers/theme';
+import {STAGE_SIZE_MODES} from '../../lib/layout-constants';
+import {persistTheme} from '../../lib/themes/themePersistance';
+
+/**
+ * Root of the plus features. Rendered once inside the GUI.
+ * @returns {React.ReactElement} layer
+ */
+const PlusLayer = props => {
+    const {vm, isPlayerOnly, dispatch, theme} = props;
+    const plus = usePlusState();
+
+    // Actions the command palette can run
+    useEffect(() => {
+        registerActions({
+            showCodeTab: () => dispatch(activateTab(BLOCKS_TAB_INDEX)),
+            showCostumesTab: () => dispatch(activateTab(COSTUMES_TAB_INDEX)),
+            showSoundsTab: () => dispatch(activateTab(SOUNDS_TAB_INDEX)),
+            openSpriteLibrary: () => dispatch(openSpriteLibrary()),
+            openExtensionLibrary: () => dispatch(openExtensionLibrary()),
+            advancedSettings: () => dispatch(openSettingsModal()),
+            fullScreen: () => dispatch(setFullScreen(true)),
+            smallStage: () => dispatch(setStageSize(STAGE_SIZE_MODES.small)),
+            normalStage: () => dispatch(setStageSize(STAGE_SIZE_MODES.large))
+        });
+    }, []);
+
+    useEffect(() => {
+        registerActions({
+            toggleDarkMode: () => {
+                const next = theme.set('gui', theme.gui === 'dark' ? 'light' : 'dark');
+                dispatch(setTheme(next));
+                persistTheme(next);
+            }
+        });
+    }, [theme]);
+
+    // Global shortcut: Ctrl/Cmd+K or Ctrl/Cmd+Shift+P opens the command palette
+    useEffect(() => {
+        if (isPlayerOnly) return;
+        const onKeyDown = e => {
+            const mod = e.ctrlKey || e.metaKey;
+            const key = e.key && e.key.toLowerCase();
+            if (mod && !e.altKey && (key === 'k' || (e.shiftKey && key === 'p'))) {
+                e.preventDefault();
+                e.stopPropagation();
+                setState(s => ({paletteOpen: !s.paletteOpen}));
+            }
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+        return () => document.removeEventListener('keydown', onKeyDown, true);
+    }, [isPlayerOnly]);
+
+    const run = name => {
+        const action = getAction(name);
+        if (action) action();
+    };
+
+    return (
+        <React.Fragment>
+            {plus.paletteOpen && !isPlayerOnly ? <CommandPalette vm={vm} run={run} /> : null}
+            {plus.textBlocks && !isPlayerOnly ? <TextBlocksModal /> : null}
+            {plus.findUses && !isPlayerOnly ? <FindUsesPanel vm={vm} /> : null}
+            {plus.stageHost === 'device' ? <DevicePreview vm={vm} /> : null}
+            {plus.stageHost === 'popout' ? <PopoutStage vm={vm} /> : null}
+        </React.Fragment>
+    );
+};
+
+PlusLayer.propTypes = {
+    dispatch: PropTypes.func,
+    isPlayerOnly: PropTypes.bool,
+    theme: PropTypes.object, // eslint-disable-line react/forbid-prop-types
+    vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
+};
+
+export default connect(state => ({
+    theme: state.scratchGui.theme.theme
+}))(PlusLayer);
