@@ -16,6 +16,10 @@ import {
 import log from './log';
 import {EXTENSION_ID as STAGE_SCREENSHOTS_ID, createStageScreenshots} from '../plus/extensions/stage-screenshots';
 import {EXTENSION_ID as DEVICES_ID, createDevices} from '../plus/extensions/devices';
+import {EXTENSION_ID as DATA_ID, createData} from '../plus/extensions/data';
+import {EXTENSION_ID as ANIMATION_ID, createAnimation} from '../plus/extensions/animation';
+import {EXTENSION_ID as PHYSICS_ID, createPhysics} from '../plus/extensions/physics';
+import {EXTENSION_ID as SLEEPR_ID, createSleepr} from '../plus/extensions/sleepr';
 
 /**
  * List of fonts that could be used by security prompts.
@@ -60,6 +64,9 @@ const vmManagerHOC = function (WrappedComponent) {
                     DEVICES_ID,
                     createDevices(this.props.vm)
                 );
+                [[DATA_ID, createData], [ANIMATION_ID, createAnimation],
+                    [PHYSICS_ID, createPhysics], [SLEEPR_ID, createSleepr]]
+                    .forEach(([id, create]) => this.props.vm.extensionManager.addBuiltinExtension(id, create()));
                 this.props.vm.initialized = true;
                 this.props.vm.setLocale(this.props.locale, this.props.messages);
             }

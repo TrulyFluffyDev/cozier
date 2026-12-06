@@ -1,4 +1,4 @@
-import classNames from 'classnames';
+﻿import classNames from 'classnames';
 import {connect} from 'react-redux';
 import {compose} from 'redux';
 import {defineMessages, FormattedMessage, injectIntl, intlShape} from 'react-intl';
@@ -30,6 +30,7 @@ import {
 } from '../../plus/store';
 import plusStyles from '../../plus/plus.css';
 import {toggleFocus} from '../../plus/look';
+import SleeprButton from '../../plus/sleepr/sleepr-button.jsx';
 import cozierLogo from '../../plus/assets/cozier-logo.png';
 import {APP_NAME, APP_FULL_NAME} from '../../lib/brand.js';
 
@@ -105,7 +106,6 @@ import dropdownCaret from './dropdown-caret.svg';
 import aboutIcon from './icon--about.svg';
 import fileIcon from './icon--file.svg';
 import editIcon from './icon--edit.svg';
-import addonsIcon from './addons.svg';
 import errorIcon from './tw-error.svg';
 import advancedIcon from './tw-advanced.svg';
 
@@ -919,26 +919,6 @@ class MenuBar extends React.Component {
                             </MenuLabel>
                         )}
 
-                        {this.props.onClickAddonSettings && (
-                            <div
-                                className={classNames(styles.menuBarItem, styles.hoverable)}
-                                onClick={this.props.onClickAddonSettings}
-                            >
-                                <img
-                                    src={addonsIcon}
-                                    draggable={false}
-                                    width={20}
-                                    height={20}
-                                />
-                                <span className={styles.collapsibleLabel}>
-                                    <FormattedMessage
-                                        defaultMessage="Addons"
-                                        description="Button to open addon settings"
-                                        id="tw.menuBar.addons"
-                                    />
-                                </span>
-                            </div>
-                        )}
                         {this.props.onClickSettingsModal && (
                             <div
                                 className={classNames(styles.menuBarItem, styles.hoverable)}
@@ -985,6 +965,9 @@ class MenuBar extends React.Component {
                                 <span className={styles.collapsibleLabel}>{'Focus'}</span>
                             </div>
                         </div>
+                    )}
+                    {this.props.isPlayerOnly ? null : (
+                        <SleeprButton className={classNames(styles.menuBarItem, styles.hoverable)} />
                     )}
 
                     <Divider className={styles.divider} />

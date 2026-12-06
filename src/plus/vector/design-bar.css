@@ -1,14 +1,13 @@
-/* Costume editor design bar: a third row that matches scratch-paint's own toolbar rows. */
+﻿/* Costume editor design bar: a third row that matches scratch-paint's own toolbar rows. */
 
 .bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.25rem 0;
-    margin-top: 0.25rem;
-    padding-top: 0.375rem;
-    border-top: 1px dashed var(--ui-black-transparent);
-    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    gap: 0.125rem 0;
+    padding-top: 0.25rem;
+    border-top: 1px solid var(--ui-black-transparent);
+    font-family: inherit;
     font-size: 0.6875rem;
     color: var(--text-primary);
 }
@@ -17,8 +16,8 @@
     display: flex;
     align-items: center;
     gap: 0.125rem;
-    padding: 0 0.375rem;
-    border-right: 1px dashed var(--ui-black-transparent);
+    padding: 0 0.3125rem;
+    border-right: 1px solid var(--ui-black-transparent);
 }
 
 .group:first-child {
@@ -32,7 +31,7 @@
 .field {
     display: flex;
     align-items: center;
-    height: 1.625rem;
+    height: 1.5rem;
     border-radius: 0.375rem;
     border: 1px solid var(--ui-black-transparent);
     background: var(--input-background, var(--ui-white));
@@ -52,7 +51,7 @@
 }
 
 .field-input {
-    width: 3rem;
+    width: 2.625rem;
     height: 100%;
     border: none;
     outline: none;
@@ -72,9 +71,9 @@
     align-items: center;
     justify-content: center;
     gap: 0.25rem;
-    min-width: 1.625rem;
-    height: 1.625rem;
-    padding: 0 0.3125rem;
+    min-width: 1.5rem;
+    height: 1.5rem;
+    padding: 0 0.25rem;
     border-radius: 0.375rem;
     border: 1px solid transparent;
     background: transparent;
@@ -273,4 +272,115 @@
 .icon-tool:hover {
     opacity: 1;
     background: var(--ui-black-transparent);
+}
+
+.end {
+    display: flex;
+    align-items: center;
+    gap: 0.125rem;
+    margin-left: auto;
+    padding-left: 0.375rem;
+}
+
+.perf {
+    padding: 0 0.375rem;
+    opacity: 0.55;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.perf-heavy {
+    opacity: 1;
+    color: #e8a33d;
+    font-weight: bold;
+}
+
+.costume-list {
+    max-height: 9rem;
+    overflow-y: auto;
+    border: 1px solid var(--ui-black-transparent);
+    border-radius: 0.375rem;
+    padding: 0.125rem;
+}
+
+.costume-row {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.125rem 0.25rem;
+    border-radius: 0.25rem;
+    cursor: pointer;
+}
+
+.costume-row:hover {
+    background: var(--looks-light-transparent);
+}
+
+.costume-row input {
+    accent-color: var(--looks-secondary);
+    margin: 0;
+}
+
+.text-input {
+    flex: 2;
+    min-width: 0;
+    height: 1.5rem;
+    padding: 0 0.375rem;
+    border-radius: 0.3125rem;
+    border: 1px solid var(--ui-black-transparent);
+    background: var(--input-background, var(--ui-white));
+    color: var(--text-primary);
+    font: inherit;
+}
+
+.chip-on {
+    border-color: var(--looks-secondary);
+    background: var(--looks-transparent);
+    color: var(--looks-secondary);
+}
+
+.snap {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+}
+
+.snap .chip {
+    flex: 0 0 auto;
+    padding: 0 0.5rem;
+}
+
+.snap-thumb {
+    width: 2.5rem;
+    height: 2rem;
+    object-fit: contain;
+    border-radius: 0.25rem;
+    background: repeating-conic-gradient(#ccd3dd 0 25%, #fff 0 50%) 0 0 / 8px 8px;
+}
+
+.preview {
+    position: absolute;
+    right: 0.5rem;
+    bottom: 0.5rem;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.375rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--ui-black-transparent);
+    background: var(--ui-white);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+    font-size: 0.625rem;
+}
+
+.preview-stage {
+    position: relative;
+    overflow: hidden;
+    border-radius: 0.375rem;
+}
+
+.preview .chip {
+    height: 1.25rem;
+    font-size: 0.625rem;
 }

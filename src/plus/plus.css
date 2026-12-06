@@ -1,4 +1,4 @@
-/* Cozier UI. Built from the platform's own theme variables so it matches every theme. */
+﻿/* Cozier UI. Built from the platform's own theme variables so it matches every theme. */
 
 /* ---------- Brand ---------- */
 
@@ -710,71 +710,210 @@
 }
 
 /*
- * scratch-paint ships prebuilt, so its parts are targeted by their stable class name prefixes.
- * Everything keeps its labels; it just takes less room.
+ * scratch-paint is targeted by its stable class name prefixes. Layout goals:
+ * - scratch-paint's two toolbar rows sit on ONE line when they fit (they wrap otherwise),
+ *   with icon-only buttons (each keeps its name as a tooltip);
+ * - the Cozier design bar is one slim line under it;
+ * - a narrow tool column, so the canvas gets the rest of the space.
  */
 .paint-host [class*="paint-editor_editor-container_"] {
-    padding: 0.5rem 0.5rem 0.375rem;
+    padding: 0.375rem 0.5rem 0.25rem;
 }
 
 .paint-host [class*="paint-editor_editor-container-top_"] {
-    padding-bottom: 0.375rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 0.5rem;
+    row-gap: 0.25rem;
+    padding-bottom: 0.25rem;
 }
 
-.paint-host [class*="paint-editor_row_"] + [class*="paint-editor_row_"] {
-    margin-top: 0.25rem;
+.paint-host [class*="paint-editor_editor-container-top_"] > [class*="paint-editor_row_"] {
+    margin-top: 0 !important;
+    flex: 0 1 auto;
+    min-height: 1.875rem;
+}
+
+.paint-host [class*="paint-editor_editor-container-top_"] > [data-plus-design-bar] {
+    flex: 1 1 100%;
+    min-width: 0;
+}
+
+.paint-host [class*="paint-editor_mod-dashed-border_"] {
+    padding-right: 0.375rem !important;
+    border-right-color: var(--ui-black-transparent) !important;
+}
+
+.paint-host [class*="paint-editor_mod-margin-after_"] {
+    margin-right: 0.375rem !important;
+}
+
+.paint-host [class*="paint-editor_mod-mode-tools_"] {
+    margin-left: 0.375rem;
 }
 
 .paint-host [class*="labeled-icon-button_mod-edit-field_"] {
-    height: 2.25rem;
-    padding: 0.125rem 0.25rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border-radius: 0.375rem;
+}
+
+.paint-host [class*="labeled-icon-button_mod-edit-field_"]:hover:not([class*="button_mod-disabled_"]) {
+    background: var(--looks-light-transparent);
 }
 
 .paint-host [class*="labeled-icon-button_edit-field-icon_"] {
     width: 1.125rem;
     height: 1.125rem;
+    flex-grow: 0;
 }
 
 .paint-host [class*="labeled-icon-button_edit-field-title_"] {
-    font-size: 0.625rem;
-    margin-top: 0.125rem;
+    display: none;
 }
 
 .paint-host [class*="mod-labeled-icon-height_"] {
-    height: 2.25rem;
-}
-
-.paint-host [class*="paint-editor_top-align-row_"] {
-    padding-top: 0.5rem;
-}
-
-.paint-host [class*="paint-editor_mode-selector_"] {
-    width: 5.125rem;
-    margin-right: 0.375rem;
-}
-
-.paint-host [class*="tool-select-base_mod-tool-select_"] {
-    width: 2.125rem;
-    height: 2.125rem;
-    margin: 0.125rem;
-    padding: 0.25rem;
-    border-radius: 0.375rem;
-}
-
-.paint-host [class*="tool-select-base_tool-select-icon_"] {
-    width: 1.625rem;
-    height: 1.625rem;
-}
-
-.paint-host [class*="paint-editor_canvas-controls_"] {
-    margin-top: 0.25rem;
-    height: 2rem;
+    height: auto;
 }
 
 .paint-host [class*="input_input-form_"] {
-    padding: 0.25rem 0.5rem;
+    height: 1.75rem;
+    padding: 0 0.5rem;
+    font-size: 0.75rem;
+}
+
+.paint-host [class*="fixed-tools_costume-input_"] {
+    width: 7.5rem;
+}
+
+.paint-host [class*="label_input-label"] {
+    font-size: 0.6875rem;
+    margin-right: 0.375rem;
 }
 
 .paint-host [class*="color-button_color-button_"] {
     height: 1.75rem;
+}
+
+.paint-host [class*="button-group_button-group_"] [class*="paint-editor_button-group-button_"] {
+    padding: 0.25rem;
+}
+
+/* Tool column: one slim column of tools */
+.paint-host [class*="paint-editor_top-align-row_"] {
+    padding-top: 0.375rem;
+}
+
+.paint-host [class*="paint-editor_mode-selector_"] {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    width: 2.25rem;
+    margin-right: 0.25rem;
+}
+
+.paint-host [class*="tool-select-base_mod-tool-select_"] {
+    width: 2rem;
+    height: 2rem;
+    margin: 0 0 0.125rem;
+    padding: 0.3125rem;
+    border-radius: 0.5rem;
+}
+
+.paint-host [class*="tool-select-base_mod-tool-select_"]:hover:not([class*="is-selected"]) {
+    background: var(--looks-light-transparent);
+}
+
+.paint-host [class*="tool-select-base_tool-select-icon_"] {
+    width: 1.375rem;
+    height: 1.375rem;
+}
+
+.paint-host [class*="paint-editor_controls-container_"] {
+    margin-left: 0.25rem;
+    margin-right: 0;
+}
+
+.paint-host [class*="paint-editor_canvas-container_"] {
+    border-radius: 0.5rem;
+    border-color: var(--ui-black-transparent);
+    overflow: hidden;
+}
+
+.paint-host [class*="paint-editor_canvas-controls_"] {
+    margin-top: 0.25rem;
+    height: 1.75rem;
+}
+
+.paint-host [class*="paint-editor_bitmap-button_"] {
+    padding: 0 0.625rem;
+    line-height: 1.75rem;
+    font-size: 0.6875rem;
+    border-radius: 0.5rem;
+}
+
+.paint-host [class*="paint-editor_bitmap-button-icon_"] {
+    width: 1rem;
+    margin-right: 0.375rem;
+}
+
+/* The editor is vector-first: no "Convert to Bitmap" button on vector costumes */
+:global(html.cozier-paint-vector) .paint-host [class*="paint-editor_bitmap-button_"] {
+    display: none;
+}
+
+/* ---------- SLEEPR ---------- */
+.sleepr-dialog {
+    width: 24rem;
+}
+
+.sleepr-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.sleepr-card {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.625rem;
+    margin-bottom: 0.5rem;
+    border-radius: 0.75rem;
+    background: var(--ui-tertiary);
+}
+
+.sleepr-avatar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 50%;
+    color: #fff;
+    font-weight: bold;
+}
+
+.sleepr-name {
+    font-weight: bold;
+}
+
+.sleepr-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.35;
+}
+
+.sleepr-dot-on {
+    background: #3ecf8e;
+    opacity: 1;
+    box-shadow: 0 0 0 3px rgba(62, 207, 142, 0.25);
 }

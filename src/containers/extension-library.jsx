@@ -11,6 +11,7 @@ import extensionLibraryContent, {
     galleryMore
 } from '../lib/libraries/extensions/index.jsx';
 import extensionTags from '../lib/libraries/tw-extension-tags';
+import {getStatus as getSleeprStatus} from '../plus/sleepr/client';
 
 import LibraryComponent from '../components/library/library.jsx';
 import extensionIcon from '../components/action-menu/icon--sprite.svg';
@@ -55,7 +56,7 @@ const fetchLibrary = async () => {
         extensionId: extension.id,
         extensionURL: `https://extensions.turbowarp.org/${extension.slug}.js`,
         iconURL: `https://extensions.turbowarp.org/${extension.image || 'images/unknown.svg'}`,
-        tags: ['tw'],
+        tags: ['community'],
         credits: [
             ...(extension.original || []),
             ...(extension.by || [])
@@ -159,7 +160,19 @@ class ExtensionLibrary extends React.PureComponent {
     render () {
         let library = null;
         if (this.state.gallery || this.state.galleryError || this.state.galleryTimedOut) {
-            library = extensionLibraryContent.map(toLibraryItem);
+            // plus: "Add your own extension" first; SLEEPR blocks unlock once an account is connected
+            const signedIn = getSleeprStatus().signedIn;
+            const own = extensionLibraryContent.filter(i => i.extensionId === 'custom_extension')
+                .map(i => Object.assign({}, i, {
+                    name: 'Add your own extension',
+                    description: 'Load one from a URL, a .js file, or code you paste. Unsandboxed ones can do anything.'
+                }));
+            library = own.concat(extensionLibraryContent.filter(i => i.extensionId !== 'custom_extension'))
+                .map(i => (i.cozierNeedsSleepr && !signedIn ? Object.assign({}, i, {
+                    disabled: true,
+                    description: 'Locked: connect your SLEEPR account with the SLEEPR button in the top bar.'
+                }) : i))
+                .map(toLibraryItem);
             library.push('---');
             if (this.state.gallery) {
                 library.push(toLibraryItem(galleryMore));

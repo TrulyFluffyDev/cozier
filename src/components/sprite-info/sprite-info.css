@@ -53,9 +53,9 @@
 
 .icon-wrapper {
     display: inline-block;
-    width: calc(1.5rem + 2px);
-    height: calc(1.5rem + 2px);
-    padding: 0.375rem;
+    width: 1rem; /* plus: compact Show/Hide (was 1.5rem + 2px, padding .375rem) */
+    height: 1rem;
+    padding: 0.25rem 0.375rem;
     outline: none;
     user-select: none;
     filter: $filter-icon-gray;

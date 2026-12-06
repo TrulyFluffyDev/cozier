@@ -5,6 +5,7 @@
 
 import PropTypes from 'prop-types';
 import React, {useEffect, useRef, useState} from 'react';
+import ReactDOM from 'react-dom';
 import {connect} from 'react-redux';
 import paper from '@turbowarp/paper';
 
@@ -13,6 +14,8 @@ import {setSelectedItems} from 'scratch-paint/src/reducers/selected-items';
 import downloadBlob from '../../lib/download-blob';
 import {copyText} from '../workspace';
 import * as ops from './vector-ops';
+import * as batch from './costume-batch';
+import * as plugins from '../plugins';
 import styles from './design-bar.css';
 
 const Icon = ({d, title}) => (
@@ -197,9 +200,28 @@ const svgToPNG = (svg, scale) => new Promise((resolve, reject) => {
     image.src = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`;
 });
 
+const RECOLORS = [
+    ['hue+', 'Shift hue →'], ['hue-', 'Shift hue ←'], ['lighter', 'Lighter'], ['darker', 'Darker'],
+    ['saturate', 'More vivid'], ['desaturate', 'More muted'], ['gray', 'Grayscale'], ['invert', 'Invert colors']
+];
+
+const pickFile = accept => new Promise(resolve => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.onchange = () => resolve(input.files[0] || null);
+    input.click();
+});
+
 const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
     const [, setTick] = useState(0);
     const [keepRatio, setKeepRatio] = useState(true);
+    const [effectColor, setEffectColor] = useState('#1b1f29');
+    const [effectSize, setEffectSize] = useState(3);
+    const [picked, setPicked] = useState(null); // costume indexes for batch edits (null = current only)
+    const [renamePattern, setRenamePattern] = useState('walk_##');
+    const [preview, setPreview] = useState(false);
+    const [pluginTools, setPluginTools] = useState(plugins.getTools());
     const refresh = () => setTick(t => t + 1);
 
     // Keep the numbers fresh after dragging/resizing on the canvas
@@ -207,11 +229,20 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
         const onUp = () => setTimeout(refresh, 0);
         document.addEventListener('mouseup', onUp);
         document.addEventListener('keyup', onUp);
+        plugins.start();
+        const off = plugins.onToolsChanged(setPluginTools);
         return () => {
             document.removeEventListener('mouseup', onUp);
             document.removeEventListener('keyup', onUp);
+            off();
         };
     }, []);
+
+    // The editor is vector-first: hide "Convert to Bitmap" while a vector costume is open
+    useEffect(() => {
+        document.documentElement.classList.toggle('cozier-paint-vector', !!isVector);
+        return () => document.documentElement.classList.remove('cozier-paint-vector');
+    }, [isVector]);
 
     if (!isVector) {
         return (
@@ -243,14 +274,25 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
     const rootCount = geometry ? geometry.count : 0;
     const none = !geometry;
 
-    const costumeName = () => {
-        const t = vm.editingTarget;
-        return t ? t.getCostumes()[t.currentCostume].name : 'costume';
+    const target = vm.editingTarget;
+    const costumes = batch.costumesOf(vm);
+    const current = target ? target.currentCostume : 0;
+    const chosen = picked && picked.length ? picked : [current];
+    const costumeName = () => (costumes[current] ? costumes[current].name : 'costume');
+    const costumeSVG = () => (target ? vm.getCostume(current) : '');
+    const batchRun = (op, arg) => {
+        // Save any unsaved canvas work first so it isn't lost when the editor reloads
+        ops.commit();
+        setTimeout(() => {
+            batch.apply(vm, chosen, op, arg);
+            refresh();
+        }, 0);
     };
-    const costumeSVG = () => {
-        const t = vm.editingTarget;
-        return t ? vm.getCostume(t.currentCostume) : '';
-    };
+    const tags = batch.tags(vm);
+    const perf = ops.stats();
+    const svgSize = costumeSVG().length;
+    const heavy = perf.points > 3000 || svgSize > 150 * 1024;
+    const snaps = batch.snapshotsOf(vm, current);
 
     return (
         <div className={styles.bar}>
@@ -260,11 +302,6 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
                 <NumberField label="W" title="Width in pixels" disabled={none} value={geometry ? geometry.w : null} onCommit={v => run(ops.setGeometry)('w', v, keepRatio)} />
                 <NumberField label="H" title="Height in pixels" disabled={none} value={geometry ? geometry.h : null} onCommit={v => run(ops.setGeometry)('h', v, keepRatio)} />
                 <ToolButton icon="link" title={keepRatio ? 'Keep proportions: on' : 'Keep proportions: off'} active={keepRatio} onClick={() => setKeepRatio(!keepRatio)} />
-            </div>
-            <div className={styles.group}>
-                <ToolButton icon="rotL" title="Rotate 15° left (hold the Rotate menu for more)" disabled={none} onClick={() => run(ops.rotateBy)(-15)} />
-                <ToolButton icon="rotR" title="Rotate 15° right" disabled={none} onClick={() => run(ops.rotateBy)(15)} />
-                <ToolButton icon="center" title="Move the selection onto the rotation center" disabled={none} onClick={run(ops.centerOnRotationPoint)} />
             </div>
             <div className={styles.group}>
                 <ToolButton icon="left" title="Align left edges" disabled={rootCount < 2} onClick={() => run(ops.align)('left')} />
@@ -283,17 +320,36 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
                 <ToolButton icon="exclude" title="Exclude: remove where shapes overlap" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('exclude')} />
             </div>
             <div className={styles.group}>
-                <Menu label="Rotate" title="Rotate precisely">
+                <Menu label="Arrange" title="Rotate, center, mirror and repeat">
                     {close => (
                         <React.Fragment>
-                            {[90, -90, 180, 45, -45].map(deg => (
-                                <MenuItem
-                                    key={deg} disabled={none} onClick={() => {
-                                        run(ops.rotateBy)(deg); close();
-                                    }}
-                                >
-                                    {`Rotate ${deg > 0 ? '' : '−'}${Math.abs(deg)}°${deg > 0 ? ' right' : ' left'}`}
+                            {[15, -15, 90, -90, 180].map(deg => (
+                                <MenuItem key={deg} disabled={none} onClick={() => run(ops.rotateBy)(deg)}>
+                                    {`Rotate ${Math.abs(deg)}°${deg > 0 ? ' right' : ' left'}`}
                                 </MenuItem>
+                            ))}
+                            <MenuItem
+                                disabled={none} hint="onto the rotation center" onClick={() => {
+                                    run(ops.centerOnRotationPoint)(); close();
+                                }}
+                            >{'Center'}</MenuItem>
+                            <div className={styles.menuLabel}>{'Symmetry'}</div>
+                            <MenuItem
+                                disabled={none} hint="left ↔ right copy" onClick={() => {
+                                    run(ops.mirror)('h'); close();
+                                }}
+                            >{'Mirror copy across'}</MenuItem>
+                            <MenuItem
+                                disabled={none} hint="top ↕ bottom copy" onClick={() => {
+                                    run(ops.mirror)('v'); close();
+                                }}
+                            >{'Mirror copy down'}</MenuItem>
+                            {[3, 4, 6, 8, 12].map(n => (
+                                <MenuItem
+                                    key={n} disabled={none} hint="around the rotation center" onClick={() => {
+                                        run(ops.radialRepeat)(n); close();
+                                    }}
+                                >{`Radial repeat ×${n}`}</MenuItem>
                             ))}
                         </React.Fragment>
                     )}
@@ -336,6 +392,7 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
                                     run(ops.pathOp)('reverse'); close();
                                 }}
                             >{'Reverse path'}</MenuItem>
+                            <div className={styles.menuNote}>{'Edit points with the Reshape tool (second tool). Gradients are in the Fill color picker.'}</div>
                         </React.Fragment>
                     )}
                 </Menu>
@@ -345,11 +402,7 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
                             <label className={styles.sliderRow}>
                                 <span>{'Opacity'}</span>
                                 <input
-                                    type="range"
-                                    min={0}
-                                    max={100}
-                                    disabled={none}
-                                    defaultValue={ops.getOpacity()}
+                                    type="range" min={0} max={100} disabled={none} defaultValue={ops.getOpacity()}
                                     onChange={e => {
                                         ops.setOpacity(Number(e.target.value));
                                         if (paper.view) paper.view.update();
@@ -383,19 +436,128 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
                     {() => (
                         <React.Fragment>
                             <div className={styles.menuNote}>{count ? 'Changes the selected shapes' : 'Changes the whole costume'}</div>
-                            <MenuItem onClick={() => run(ops.recolor)('hue+')}>{'Shift hue →'}</MenuItem>
-                            <MenuItem onClick={() => run(ops.recolor)('hue-')}>{'Shift hue ←'}</MenuItem>
-                            <MenuItem onClick={() => run(ops.recolor)('lighter')}>{'Lighter'}</MenuItem>
-                            <MenuItem onClick={() => run(ops.recolor)('darker')}>{'Darker'}</MenuItem>
-                            <MenuItem onClick={() => run(ops.recolor)('saturate')}>{'More vivid'}</MenuItem>
-                            <MenuItem onClick={() => run(ops.recolor)('desaturate')}>{'More muted'}</MenuItem>
-                            <MenuItem onClick={() => run(ops.recolor)('gray')}>{'Grayscale'}</MenuItem>
-                            <MenuItem onClick={() => run(ops.recolor)('invert')}>{'Invert colors'}</MenuItem>
+                            {RECOLORS.map(([mode, label]) => (
+                                <MenuItem key={mode} onClick={() => run(ops.recolor)(mode)}>{label}</MenuItem>
+                            ))}
                         </React.Fragment>
+                    )}
+                </Menu>
+                <Menu label="Effects" title="Outline, shadow and glow as editable vector shapes" wide>
+                    {close => (
+                        <div className={styles.menuBody}>
+                            <div className={styles.menuNote}>{count ? 'Adds the effect behind the selection' : 'Adds the effect behind the whole costume'}</div>
+                            <label className={styles.sliderRow}>
+                                <span>{'Color'}</span>
+                                <input type="color" value={effectColor} onChange={e => setEffectColor(e.target.value)} />
+                            </label>
+                            <label className={styles.sliderRow}>
+                                <span>{`Size ${effectSize}px`}</span>
+                                <input type="range" min={1} max={16} value={effectSize} onChange={e => setEffectSize(Number(e.target.value))} />
+                            </label>
+                            <div className={styles.chips}>
+                                {['outline', 'shadow', 'glow'].map(kind => (
+                                    <button
+                                        key={kind} className={styles.chip}
+                                        onClick={() => {
+                                            run(ops.addEffect)(kind, {color: effectColor, size: effectSize}); close();
+                                        }}
+                                    >{kind[0].toUpperCase() + kind.slice(1)}</button>
+                                ))}
+                            </div>
+                            <div className={styles.menuNote}>{'Each effect is its own layer: restyle, move or delete it any time.'}</div>
+                        </div>
                     )}
                 </Menu>
                 <Menu label="Layers" title="Every shape in this costume, top to bottom" wide>
                     {() => <LayersList onChange={run(() => true)} />}
+                </Menu>
+                <Menu label={picked && picked.length > 1 ? `Costumes (${picked.length})` : 'Costumes'} title="Edit several costumes at once, rename them, group them by name" wide>
+                    {() => (
+                        <div className={styles.menuBody}>
+                            <div className={styles.menuLabel}>{'Edit these costumes'}</div>
+                            <div className={styles.chips}>
+                                <button className={styles.chip} onClick={() => setPicked(costumes.map((c, i) => i))}>{'All'}</button>
+                                <button className={styles.chip} onClick={() => setPicked(null)}>{'Just this one'}</button>
+                            </div>
+                            {Object.keys(tags).length ? (
+                                <div className={styles.chips}>
+                                    {Object.keys(tags).slice(0, 4)
+                                        .map(t => (
+                                            <button key={t} className={styles.chip} title={`Every costume named ${t}…`} onClick={() => setPicked(tags[t])}>{`${t} (${tags[t].length})`}</button>
+                                        ))}
+                                </div>
+                            ) : null}
+                            <div className={styles.costumeList}>
+                                {costumes.map((c, i) => (
+                                    <label key={`${i}-${c.name}`} className={styles.costumeRow}>
+                                        <input
+                                            type="checkbox"
+                                            checked={chosen.indexOf(i) !== -1}
+                                            onChange={e => {
+                                                const set = new Set(chosen);
+                                                if (e.target.checked) set.add(i); else set.delete(i);
+                                                setPicked(Array.from(set).sort((a, b) => a - b));
+                                            }}
+                                        />
+                                        <span className={styles.layerName}>{c.name}</span>
+                                        {c.dataFormat === 'svg' ? null : <span className={styles.menuHint}>{'bitmap, skipped'}</span>}
+                                    </label>
+                                ))}
+                            </div>
+                            <div className={styles.menuLabel}>{`Apply to ${chosen.length} costume${chosen.length === 1 ? '' : 's'}`}</div>
+                            <div className={styles.chips}>
+                                <button className={styles.chip} onClick={() => batchRun('flipH')}>{'Flip ↔'}</button>
+                                <button className={styles.chip} onClick={() => batchRun('flipV')}>{'Flip ↕'}</button>
+                                <button className={styles.chip} onClick={() => batchRun('scale', 1.1)}>{'Bigger'}</button>
+                                <button className={styles.chip} onClick={() => batchRun('scale', 1 / 1.1)}>{'Smaller'}</button>
+                            </div>
+                            <div className={styles.chips}>
+                                <button className={styles.chip} title="Move the art 1px (pivot stays)" onClick={() => batchRun('nudge', [-1, 0])}>{'←'}</button>
+                                <button className={styles.chip} onClick={() => batchRun('nudge', [1, 0])}>{'→'}</button>
+                                <button className={styles.chip} onClick={() => batchRun('nudge', [0, 1])}>{'↑'}</button>
+                                <button className={styles.chip} onClick={() => batchRun('nudge', [0, -1])}>{'↓'}</button>
+                                <button className={styles.chip} title="Put the rotation center in the middle" onClick={() => batchRun('pivotCenter')}>{'Pivot ⊕'}</button>
+                            </div>
+                            <div className={styles.chips}>
+                                {RECOLORS.slice(0, 4).map(([mode, label]) => (
+                                    <button key={mode} className={styles.chip} onClick={() => batchRun('recolor', mode)}>{label}</button>
+                                ))}
+                            </div>
+                            <div className={styles.menuLabel}>{'Rename in order (# = number)'}</div>
+                            <div className={styles.chips}>
+                                <input
+                                    className={styles.textInput} value={renamePattern}
+                                    onChange={e => setRenamePattern(e.target.value)} onKeyDown={e => e.stopPropagation()}
+                                />
+                                <button
+                                    className={styles.chip} onClick={() => {
+                                        batch.rename(vm, chosen, renamePattern, 1); refresh();
+                                    }}
+                                >{'Rename'}</button>
+                            </div>
+                            <div className={styles.menuNote}>{'Names like walk_01…walk_12 group into tags that animation clips can play.'}</div>
+                        </div>
+                    )}
+                </Menu>
+                <Menu label="History" title="Snapshots of this costume you can compare and restore" wide>
+                    {() => (
+                        <div className={styles.menuBody}>
+                            <button
+                                className={styles.chip} onClick={() => {
+                                    ops.commit(); setTimeout(() => {
+                                        batch.snapshot(vm, current, 'Snapshot'); refresh();
+                                    }, 0);
+                                }}
+                            >{'Save snapshot now'}</button>
+                            {snaps.length ? snaps.map((s, i) => (
+                                <div key={i} className={styles.snap}>
+                                    <img className={styles.snapThumb} alt="" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(s.svg)}`} />
+                                    <span className={styles.layerName}>{`${s.label} · ${s.time.toLocaleTimeString()}`}</span>
+                                    <button className={styles.chip} onClick={() => batch.restore(vm, current, s)}>{'Restore'}</button>
+                                </div>
+                            )) : <div className={styles.menuNote}>{'No snapshots yet. Batch edits save one automatically. Kept until you close the editor.'}</div>}
+                        </div>
+                    )}
                 </Menu>
                 <Menu label="Export" title="Save or copy this costume">
                     {close => (
@@ -406,9 +568,9 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
                                 }}
                             >{'Download SVG'}</MenuItem>
                             <MenuItem
-                                onClick={() => {
+                                hint="2× size" onClick={() => {
                                     svgToPNG(costumeSVG(), 2).then(blob => downloadBlob(`${costumeName()}.png`, blob)); close();
-                                }} hint="2× size"
+                                }}
                             >{'Download PNG'}</MenuItem>
                             <MenuItem
                                 onClick={() => {
@@ -418,13 +580,107 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
                         </React.Fragment>
                     )}
                 </Menu>
+                <Menu label="Plugins" title="Tools made by you or the community">
+                    {close => (
+                        <React.Fragment>
+                            {pluginTools.map((tool, i) => (
+                                <MenuItem
+                                    key={i} hint={tool.hint} onClick={() => {
+                                        run(() => tool.run({paper, ops}))(); close();
+                                    }}
+                                >{tool.label}</MenuItem>
+                            ))}
+                            {pluginTools.length ? null : <div className={styles.menuNote}>{'No plugins yet. A plugin is a .js file that calls cozier.addDesignTool({label, run}).'}</div>}
+                            <MenuItem
+                                hint=".js file"
+                                onClick={() => {
+                                    close();
+                                    pickFile('.js,text/javascript').then(file => file && plugins.installFromFile(file))
+                                        .then(error => {
+                                        // eslint-disable-next-line no-alert
+                                            if (error) alert(`That plugin didn't load: ${error}`);
+                                        });
+                                }}
+                            >{'Add a plugin…'}</MenuItem>
+                            {plugins.installedPlugins().length ? (
+                                <MenuItem
+                                    onClick={() => {
+                                        plugins.removeAll(); close();
+                                    }}
+                                >{'Remove all plugins'}</MenuItem>
+                            ) : null}
+                        </React.Fragment>
+                    )}
+                </Menu>
             </div>
-            <span className={styles.status}>
-                {count ? `${rootCount} selected` : 'Nothing selected'}
-            </span>
+            <div className={styles.end}>
+                <span
+                    className={`${styles.perf} ${heavy ? styles.perfHeavy : ''}`}
+                    title={`${perf.paths} shapes · ${perf.points} points · ${(svgSize / 1024).toFixed(1)} KB${heavy ? ' · heavy: try Optimize' : ''}`}
+                >
+                    {`${perf.points} pts · ${(svgSize / 1024).toFixed(0)} KB`}
+                </span>
+                {heavy || perf.points > 400 ? (
+                    <ToolButton label="Optimize" title="Simplify every path: same look, fewer points (undo with Ctrl+Z)" onClick={run(ops.optimize)} />
+                ) : null}
+                <ToolButton label="Preview" title="Show this costume at real size on the stage" active={preview} onClick={() => setPreview(!preview)} />
+            </div>
+            {preview ? <StagePreview vm={vm} /> : null}
         </div>
     );
 };
+
+// Docked preview: the costume at real stage size over the stage backdrop (or a plain background)
+const StagePreview = ({vm}) => {
+    const [bg, setBg] = useState('stage');
+    const host = document.querySelector('[class*="paint-editor_canvas-container_"]');
+    const target = vm.editingTarget;
+    if (!host || !target) return null;
+    const stage = vm.runtime.getTargetForStage();
+    const sw = vm.runtime.stageWidth || 480;
+    const sh = vm.runtime.stageHeight || 360;
+    const k = 220 / sw;
+    const costume = target.getCostumes()[target.currentCostume];
+    const scale = (target.isStage ? 1 : target.size / 100) / (costume.bitmapResolution || 1);
+    const x = target.isStage ? 0 : target.x;
+    const y = target.isStage ? 0 : target.y;
+    const rotate = !target.isStage && target.rotationStyle === 'all around' ? target.direction - 90 : 0;
+    const flip = !target.isStage && target.rotationStyle === 'left-right' && target.direction < 0 ? -1 : 1;
+    const backdrop = stage.getCostumes()[stage.currentCostume];
+    const background = {
+        stage: backdrop ? `center / 100% 100% url("${backdrop.asset.encodeDataURI()}") #fff` : '#fff',
+        light: '#ffffff',
+        dark: '#16191f',
+        checker: 'repeating-conic-gradient(#ccd3dd 0 25%, #fff 0 50%) 0 0 / 16px 16px'
+    }[bg];
+    return ReactDOM.createPortal(
+        <div className={styles.preview}>
+            <div className={styles.previewStage} style={{width: sw * k, height: sh * k, background}}>
+                <img
+                    alt=""
+                    src={costume.asset.encodeDataURI()}
+                    style={{
+                        position: 'absolute',
+                        left: ((sw / 2) + x - (costume.rotationCenterX * scale)) * k,
+                        top: ((sh / 2) - y - (costume.rotationCenterY * scale)) * k,
+                        width: costume.size[0] * (target.isStage ? 1 : target.size / 100) * k,
+                        height: costume.size[1] * (target.isStage ? 1 : target.size / 100) * k,
+                        transform: `rotate(${rotate}deg) scaleX(${flip})`,
+                        transformOrigin: `${costume.rotationCenterX * scale * k}px ${costume.rotationCenterY * scale * k}px`,
+                        opacity: 1 - (((target.effects && target.effects.ghost) || 0) / 100)
+                    }}
+                />
+            </div>
+            <div className={styles.chips}>
+                {['stage', 'checker', 'light', 'dark'].map(b => (
+                    <button key={b} className={`${styles.chip} ${bg === b ? styles.chipOn : ''}`} onClick={() => setBg(b)}>{b[0].toUpperCase() + b.slice(1)}</button>
+                ))}
+            </div>
+        </div>,
+        host
+    );
+};
+StagePreview.propTypes = {vm: PropTypes.object};
 
 const LayersList = ({onChange}) => {
     const [, setTick] = useState(0);

@@ -401,6 +401,141 @@ const commit = () => {
     return true;
 };
 
+// ---------------------------------------------------------------------------
+// Effects (baked as editable vector shapes placed under / around the art)
+// ---------------------------------------------------------------------------
+
+const targetsOrAll = () => {
+    const items = roots();
+    if (items.length) return items;
+    const layer = getPaintLayer();
+    return layer ? layer.children.filter(i => !(i.data && i.data.isHelperItem) && i.visible) : [];
+};
+
+const paintAll = (item, color, width) => {
+    const apply = i => {
+        if (i.children && i.children.length && !(i instanceof paper.CompoundPath)) {
+            i.children.slice().forEach(apply);
+            return;
+        }
+        // Invisible helpers (e.g. a transparent full-size box) must not become part of the effect
+        const hasFill = i.fillColor && i.fillColor.alpha > 0;
+        const hasStroke = i.strokeColor && i.strokeColor.alpha > 0 && i.strokeWidth > 0;
+        if ((!hasFill && !hasStroke) || !i.visible || i.opacity === 0) {
+            i.remove();
+            return;
+        }
+        i.fillColor = color;
+        if (width) {
+            i.strokeColor = color;
+            i.strokeWidth = width;
+            i.strokeJoin = 'round';
+            i.strokeCap = 'round';
+        } else {
+            i.strokeColor = i.strokeColor ? color : null;
+        }
+        i.dashArray = [];
+    };
+    apply(item);
+};
+
+/**
+ * Add an outline, drop shadow or glow behind the selection (or whole costume).
+ * @param {string} kind outline | shadow | glow
+ * @param {object} opts {color, size} size in costume pixels
+ * @returns {boolean} changed
+ */
+const addEffect = (kind, opts = {}) => {
+    const items = sortBottomToTop(targetsOrAll());
+    if (!items.length) return false;
+    const size = (opts.size || 3) * SCALE;
+    const bottom = items[0];
+    const make = (color, width, offset, opacity) => {
+        const copy = new paper.Group(items.map(i => i.clone({insert: false})));
+        paintAll(copy, new paper.Color(color), width);
+        if (offset) copy.translate(offset);
+        copy.opacity = opacity;
+        copy.name = `${kind[0].toUpperCase()}${kind.slice(1)}`;
+        copy.insertBelow(bottom);
+        return copy;
+    };
+    if (kind === 'outline') make(opts.color || '#1b1f29', size * 2, null, 1);
+    if (kind === 'shadow') make(opts.color || '#000000', 0, new paper.Point(size, size), 0.3);
+    if (kind === 'glow') {
+        make(opts.color || '#8ccaf2', size * 4, null, 0.18);
+        make(opts.color || '#8ccaf2', size * 2, null, 0.3);
+    }
+    return true;
+};
+
+// Mirror copy (symmetry) around the rotation center, or N copies around it
+const mirror = axis => {
+    const items = roots();
+    if (!items.length) return false;
+    items.forEach(item => {
+        const copy = item.clone();
+        copy.scale(axis === 'h' ? -1 : 1, axis === 'v' ? -1 : 1, CENTER);
+        copy.insertAbove(item);
+    });
+    return true;
+};
+
+const radialRepeat = count => {
+    const items = roots();
+    if (!items.length || count < 2) return false;
+    items.forEach(item => {
+        for (let k = 1; k < count; k++) {
+            const copy = item.clone();
+            copy.rotate((360 / count) * k, CENTER);
+        }
+    });
+    return true;
+};
+
+// ---------------------------------------------------------------------------
+// Performance
+// ---------------------------------------------------------------------------
+
+const allLeaves = () => {
+    const layer = getPaintLayer();
+    const isLeaf = i => !i.children || i.children.length === 0 || i instanceof paper.CompoundPath;
+    return layer ? layer.getItems({recursive: true}).filter(i => !(i.data && i.data.isHelperItem) && isLeaf(i)) : [];
+};
+
+const stats = () => {
+    let points = 0;
+    let paths = 0;
+    let images = 0;
+    allLeaves().forEach(i => {
+        if (i instanceof paper.Raster) images++;
+        if (i instanceof paper.Path) {
+            paths++;
+            points += i.segments.length;
+        }
+        if (i instanceof paper.CompoundPath) {
+            paths++;
+            i.children.forEach(c => {
+                points += c.segments ? c.segments.length : 0;
+            });
+        }
+    });
+    return {points, paths, images};
+};
+
+// Simplify every path a little: same look, far fewer points
+const optimize = () => {
+    let changed = false;
+    allLeaves().forEach(i => {
+        const list = i instanceof paper.CompoundPath ? i.children : [i];
+        list.forEach(p => {
+            if (p instanceof paper.Path && p.segments.length > 8) {
+                p.simplify(1.5);
+                changed = true;
+            }
+        });
+    });
+    return changed;
+};
 export {
     SCALE,
     getPaintLayer,
@@ -424,5 +559,10 @@ export {
     moveLayer,
     commit,
     roots,
-    leaves
+    leaves,
+    addEffect,
+    mirror,
+    radialRepeat,
+    stats,
+    optimize
 };

@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import {FormattedMessage} from 'react-intl';
 
 import musicIconURL from './music/music.png';
@@ -11,6 +11,14 @@ import stageScreenshotsIconURL from './stage-screenshots/stage-screenshots.svg';
 import stageScreenshotsInsetIconURL from './stage-screenshots/stage-screenshots-small.svg';
 import devicesIconURL from './cozier-devices/devices.svg';
 import devicesInsetIconURL from './cozier-devices/devices-small.svg';
+import dataIconURL from './cozier-data/banner.svg';
+import dataInsetIconURL from './cozier-data/inset.svg';
+import animationIconURL from './cozier-animation/banner.svg';
+import animationInsetIconURL from './cozier-animation/inset.svg';
+import physicsIconURL from './cozier-physics/banner.svg';
+import physicsInsetIconURL from './cozier-physics/inset.svg';
+import sleeprIconURL from './cozier-sleepr/banner.svg';
+import sleeprInsetIconURL from './cozier-sleepr/inset.svg';
 
 import videoSensingIconURL from './videoSensing/video-sensing.png';
 import videoSensingInsetIconURL from './videoSensing/video-sensing-small.svg';
@@ -122,6 +130,43 @@ export default [
         description: 'Make one game work on phones, tablets, desktops and TVs.',
         tags: ['tw'],
         featured: true
+    },
+    {
+        name: 'Animation',
+        extensionId: 'cozierAnimation',
+        iconURL: animationIconURL,
+        insetIconURL: animationInsetIconURL,
+        description: 'Named clips, frame events, fades and smooth tweens with easing.',
+        tags: ['tw'],
+        featured: true
+    },
+    {
+        name: 'Physics',
+        extensionId: 'cozierPhysics',
+        iconURL: physicsIconURL,
+        insetIconURL: physicsInsetIconURL,
+        description: 'Colliders, gravity, bounce, raycasts and collision events.',
+        tags: ['tw'],
+        featured: true
+    },
+    {
+        name: 'Data',
+        extensionId: 'cozierData',
+        iconURL: dataIconURL,
+        insetIconURL: dataInsetIconURL,
+        description: 'Dictionaries, lists of objects and JSON for bigger games.',
+        tags: ['tw'],
+        featured: true
+    },
+    {
+        name: 'SLEEPR',
+        extensionId: 'cozierSleepr',
+        iconURL: sleeprIconURL,
+        insetIconURL: sleeprInsetIconURL,
+        description: 'Player profiles and cloud saves with a SLEEPR account.',
+        tags: ['tw'],
+        featured: true,
+        cozierNeedsSleepr: true
     },
     {
         name: (

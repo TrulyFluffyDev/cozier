@@ -1,4 +1,4 @@
-@import "../../css/colors.css";
+﻿@import "../../css/colors.css";
 @import "../../css/units.css";
 
 .library-item {
@@ -30,6 +30,15 @@
 .library-item:hover {
     border-width: 2px;
     border-color: $looks-secondary;
+    transform: translateY(-2px);
+    box-shadow: 0 8px 22px hsla(215, 30%, 10%, 0.18);
+}
+
+/* plus: softer cards */
+.library-item {
+    border-radius: 0.875rem;
+    border-color: $ui-black-transparent;
+    transition: transform .15s, box-shadow .15s, border-color .15s;
 }
 
 .hidden {
