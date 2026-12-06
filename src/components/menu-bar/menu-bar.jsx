@@ -29,6 +29,8 @@ import {
     setState as setPlusState
 } from '../../plus/store';
 import plusStyles from '../../plus/plus.css';
+import snowfallLogo from '../../plus/assets/snowfall-logo.svg';
+import {APP_NAME, APP_FULL_NAME} from '../../lib/brand.js';
 
 const MOD_KEY = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
 const openCommandPalette = () => setPlusState({paletteOpen: true});
@@ -508,6 +510,20 @@ class MenuBar extends React.Component {
                 )}
             >
                 <div className={styles.mainMenu}>
+                    <div
+                        className={classNames(styles.menuBarItem, plusStyles.brand)}
+                        title={APP_FULL_NAME}
+                    >
+                        <img
+                            alt=""
+                            className={plusStyles.brandLogo}
+                            draggable={false}
+                            src={snowfallLogo}
+                        />
+                        <span className={classNames(plusStyles.brandName, styles.collapsibleLabel)}>
+                            {APP_NAME}
+                        </span>
+                    </div>
                     <div className={styles.fileGroup}>
                         {this.props.errors.length > 0 && <div>
                             <MenuLabel

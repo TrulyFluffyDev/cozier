@@ -8,6 +8,7 @@ import FindUsesPanel from './find-uses-panel.jsx';
 import DevicePreview from './device-preview.jsx';
 import PopoutStage from './popout-stage.jsx';
 import {getAction, registerActions, setState, usePlusState} from '../store';
+import {getProfiles, detectCategory, clampSize} from '../devices';
 
 import {activateTab, BLOCKS_TAB_INDEX, COSTUMES_TAB_INDEX, SOUNDS_TAB_INDEX} from '../../reducers/editor-tab';
 import {openExtensionLibrary, openSpriteLibrary, openSettingsModal} from '../../reducers/modals';
@@ -49,6 +50,17 @@ const PlusLayer = props => {
             }
         });
     }, [theme]);
+
+    // In the player, use the stage size saved for this kind of device (phone, tablet...)
+    useEffect(() => {
+        if (!isPlayerOnly) return;
+        const applyDeviceSize = () => {
+            const profile = getProfiles(vm)[detectCategory()];
+            if (profile) vm.setStageSize(clampSize(profile.width), clampSize(profile.height));
+        };
+        vm.runtime.on('PROJECT_LOADED', applyDeviceSize);
+        return () => vm.runtime.off('PROJECT_LOADED', applyDeviceSize);
+    }, [isPlayerOnly]);
 
     // Global shortcut: Ctrl/Cmd+K or Ctrl/Cmd+Shift+P opens the command palette
     useEffect(() => {

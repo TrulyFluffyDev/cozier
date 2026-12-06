@@ -113,7 +113,7 @@ const PopoutStage = ({vm, customStageSize, projectTitle}) => {
 
     return ReactDOM.createPortal(
         <div className={styles.popoutRoot}>
-            <div className={styles.popoutToolbar}>
+            <div className={styles.subbar}>
                 <button
                     className={styles.iconButton}
                     title="Green flag"
@@ -127,7 +127,7 @@ const PopoutStage = ({vm, customStageSize, projectTitle}) => {
                     onClick={() => vm.stopAll()}
                 ><img src={stopIcon} alt="" width={20} height={20} draggable={false} /></button>
                 <span className={styles.spacer} />
-                <span className={styles.deviceSize}>{`${dims.width} × ${dims.height}`}</span>
+                <span className={styles.muted}>{`${dims.width} × ${dims.height}`}</span>
                 <button
                     className={styles.button}
                     onClick={() => setState({stageHost: 'main'})}

@@ -169,7 +169,8 @@ const jumpToBlock = (targetId, blockId, highlightId) => {
     const showCode = getAction('showCodeTab');
     if (showCode) showCode();
     if (vm.editingTarget && vm.editingTarget.id === targetId) {
-        go();
+        // Give the Code tab a moment to become visible so scrolling is measured correctly
+        setTimeout(go, showCode ? 60 : 0);
     } else {
         vm.setEditingTarget(targetId);
         // The workspace is rebuilt asynchronously after switching sprites.

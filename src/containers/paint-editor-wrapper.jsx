@@ -9,6 +9,9 @@ import {openFontsModal} from '../reducers/modals';
 
 import {connect} from 'react-redux';
 import {Theme} from '../lib/themes/index.js';
+import CostumeAddons from '../plus/costume-addons/addons.jsx';
+import {getState as getPlusState, subscribe as subscribePlus} from '../plus/store';
+import plusStyles from '../plus/plus.css';
 
 class PaintEditorWrapper extends React.Component {
     constructor (props) {
@@ -20,14 +23,22 @@ class PaintEditorWrapper extends React.Component {
             'fontInlineFn'
         ]);
         this.state = {
-            fonts: this.props.vm.runtime.fontManager.getFonts()
+            fonts: this.props.vm.runtime.fontManager.getFonts(),
+            revision: getPlusState().costumeRevision || 0
         };
     }
     componentDidMount () {
         this.props.vm.runtime.fontManager.on('change', this.handleUpdateFonts);
+        // plus: reload the paint editor when a costume Add-on changes the image
+        this.unsubscribePlus = subscribePlus(s => {
+            if ((s.costumeRevision || 0) !== this.state.revision) {
+                this.setState({revision: s.costumeRevision || 0});
+            }
+        });
     }
     shouldComponentUpdate (nextProps, nextState) {
-        return this.props.imageId !== nextProps.imageId ||
+        return this.state.revision !== nextState.revision ||
+            this.props.imageId !== nextProps.imageId ||
             this.props.rtl !== nextProps.rtl ||
             this.props.name !== nextProps.name ||
             this.props.theme !== nextProps.theme ||
@@ -36,6 +47,7 @@ class PaintEditorWrapper extends React.Component {
     }
     componentWillUnmount () {
         this.props.vm.runtime.fontManager.off('change', this.handleUpdateFonts);
+        if (this.unsubscribePlus) this.unsubscribePlus();
     }
     handleUpdateFonts () {
         this.setState({
@@ -72,18 +84,30 @@ class PaintEditorWrapper extends React.Component {
             ...componentProps
         } = this.props;
         const costume = vm.getCostume(selectedCostumeIndex);
+        // plus: read format/center straight from the VM so a reload after an Add-on change never uses stale data
+        const live = vm.editingTarget && vm.editingTarget.getCostumes()[selectedCostumeIndex];
+        const imageFormat = live ? live.dataFormat : this.props.imageFormat;
         return (
-            <PaintEditor
-                {...componentProps}
-                image={this.props.imageFormat === 'svg' ? sanitizeSvg.sanitizeSvgText(costume) : costume}
-                onUpdateImage={this.handleUpdateImage}
-                onUpdateName={this.handleUpdateName}
-                fontInlineFn={this.fontInlineFn}
-                theme={this.props.theme.isDark() ? 'dark' : 'light'}
-                customFonts={this.state.fonts}
-                width={this.props.customStageSize.width}
-                height={this.props.customStageSize.height}
-            />
+            <div className={plusStyles.paintHost}>
+                <div className={plusStyles.paintMain}>
+                    <PaintEditor
+                        key={this.state.revision}
+                        {...componentProps}
+                        imageFormat={imageFormat}
+                        rotationCenterX={live ? live.rotationCenterX : this.props.rotationCenterX}
+                        rotationCenterY={live ? live.rotationCenterY : this.props.rotationCenterY}
+                        image={imageFormat === 'svg' ? sanitizeSvg.sanitizeSvgText(costume) : costume}
+                        onUpdateImage={this.handleUpdateImage}
+                        onUpdateName={this.handleUpdateName}
+                        fontInlineFn={this.fontInlineFn}
+                        theme={this.props.theme.isDark() ? 'dark' : 'light'}
+                        customFonts={this.state.fonts}
+                        width={this.props.customStageSize.width}
+                        height={this.props.customStageSize.height}
+                    />
+                </div>
+                <CostumeAddons vm={vm} />
+            </div>
         );
     }
 }

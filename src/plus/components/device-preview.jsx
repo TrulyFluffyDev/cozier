@@ -4,6 +4,7 @@ import {connect} from 'react-redux';
 
 import Stage from '../../containers/stage.jsx';
 import {setState, usePlusState} from '../store';
+import {CATEGORIES, PREVIEW_CATEGORY, getProfiles, setProfiles, clampSize} from '../devices';
 import styles from '../plus.css';
 import greenFlagIcon from '../../components/green-flag/icon--green-flag.svg';
 import stopIcon from '../../components/stop-all/icon--stop-all.svg';
@@ -67,14 +68,47 @@ const DevicePreview = ({vm, customStageSize}) => {
     const {device} = usePlusState();
     const areaRef = useRef(null);
     const [area, setArea] = useState({w: 800, h: 600});
+    // The project's own stage size, restored when the preview closes
+    const original = useRef({width: vm.runtime.stageWidth, height: vm.runtime.stageHeight});
+    const [profiles, setProfilesState] = useState(() => getProfiles(vm));
+    const [custom, setCustom] = useState(null);
 
     const spec = DEVICES.find(d => d.id === device.id) || DEVICES[0];
-    const portraitNative = spec.w < spec.h;
+    const rotatable = spec.w < spec.h;
     const landscape = device.landscape;
-    // Phones/tablets rotate; laptop & TV are always landscape
-    const rotatable = portraitNative;
     const dw = rotatable && landscape ? spec.h : spec.w;
     const dh = rotatable && landscape ? spec.w : spec.h;
+    const category = PREVIEW_CATEGORY[spec.id];
+    const categoryLabel = CATEGORIES.find(c => c.id === category).label;
+    const profile = profiles[category] || null;
+    const target = profile || original.current;
+
+    // Size that exactly fills this screen, keeping the project's longer side
+    const longSide = Math.max(original.current.width, original.current.height);
+    const shortSide = Math.min(original.current.width, original.current.height);
+    const fill = dw >= dh ?
+        {width: Math.round(shortSide * dw / dh), height: shortSide} :
+        {width: shortSide, height: Math.round(shortSide * dh / dw)};
+    if (Math.max(fill.width, fill.height) < longSide) {
+        const k = longSide / Math.max(fill.width, fill.height);
+        fill.width = Math.round(fill.width * k);
+        fill.height = Math.round(fill.height * k);
+    }
+
+    // Apply the size for this device while previewing
+    useEffect(() => {
+        if (vm.runtime.stageWidth !== target.width || vm.runtime.stageHeight !== target.height) {
+            vm.setStageSize(target.width, target.height);
+        }
+    }, [target.width, target.height]);
+
+    // Restore the project's size on close
+    useEffect(() => () => {
+        const {width, height} = original.current;
+        if (vm.runtime.stageWidth !== width || vm.runtime.stageHeight !== height) {
+            vm.setStageSize(width, height);
+        }
+    }, []);
 
     useLayoutEffect(() => {
         const measure = () => {
@@ -95,7 +129,36 @@ const DevicePreview = ({vm, customStageSize}) => {
         return () => document.removeEventListener('keydown', onKey);
     }, []);
 
-    const margin = 48;
+    const saveProfile = size => {
+        const next = Object.assign({}, profiles);
+        if (size) {
+            next[category] = {width: clampSize(size.width), height: clampSize(size.height)};
+        } else {
+            delete next[category];
+        }
+        setProfiles(vm, next);
+        setProfilesState(next);
+    };
+
+    let mode = 'project';
+    if (profile) {
+        mode = profile.width === fill.width && profile.height === fill.height ? 'fill' : 'custom';
+    }
+    if (custom) mode = 'custom';
+
+    const onModeChange = value => {
+        if (value === 'project') {
+            setCustom(null);
+            saveProfile(null);
+        } else if (value === 'fill') {
+            setCustom(null);
+            saveProfile(fill);
+        } else {
+            setCustom({width: target.width, height: target.height});
+        }
+    };
+
+    const margin = 40;
     const scale = Math.min(
         (area.w - margin) / (dw + (spec.bezel * 2)),
         (area.h - margin) / (dh + (spec.bezel * 2)),
@@ -105,7 +168,6 @@ const DevicePreview = ({vm, customStageSize}) => {
     const screenH = dh * scale;
     const stage = fit(screenW, screenH, customStageSize.width / customStageSize.height);
     const forced = {width: Math.floor(stage.width), height: Math.floor(stage.height)};
-    // Keep the object identity stable unless the size changes so the stage doesn't re-render needlessly
     const forcedRef = useRef(forced);
     if (forcedRef.current.width !== forced.width || forcedRef.current.height !== forced.height) {
         forcedRef.current = forced;
@@ -120,38 +182,26 @@ const DevicePreview = ({vm, customStageSize}) => {
             role="dialog"
             aria-label="Device preview"
         >
-            <div className={styles.deviceToolbar}>
-                <b>{'Device preview'}</b>
+            <div className={styles.toolbar}>
+                <span>{'Device preview'}</span>
                 <div className={styles.tabs}>
                     {DEVICES.map(d => (
                         <button
                             key={d.id}
                             className={`${styles.tab} ${d.id === spec.id ? styles.active : ''}`}
-                            onClick={() => setDevice({id: d.id})}
+                            onClick={() => {
+                                setCustom(null);
+                                setDevice({id: d.id});
+                            }}
                         >{d.label}</button>
                     ))}
                 </div>
                 <button
                     className={styles.button}
                     disabled={!rotatable}
-                    title="Rotate"
+                    title="Rotate the device"
                     onClick={() => setDevice({landscape: !landscape})}
                 >{landscape || !rotatable ? '⟲ Landscape' : '⟲ Portrait'}</button>
-                <label className={styles.deviceSize}>
-                    <input
-                        type="checkbox"
-                        checked={device.controls}
-                        onChange={e => setDevice({controls: e.target.checked})}
-                    />{' On-screen controls'}
-                </label>
-                <label className={styles.deviceSize}>
-                    <input
-                        type="checkbox"
-                        checked={device.touch !== false}
-                        onChange={e => setDevice({touch: e.target.checked})}
-                    />{' Touch cursor'}
-                </label>
-                <span className={styles.deviceSize}>{`${dw} × ${dh} · ${Math.round(scale * 100)}%`}</span>
                 <span className={styles.spacer} />
                 <button
                     className={styles.iconButton}
@@ -168,7 +218,69 @@ const DevicePreview = ({vm, customStageSize}) => {
                 <button
                     className={styles.button}
                     onClick={() => setState({stageHost: 'main'})}
-                >{'Close (Esc)'}</button>
+                >{'Close'}</button>
+            </div>
+            <div className={styles.subbar}>
+                <b>{`Stage size on ${categoryLabel.toLowerCase()}s:`}</b>
+                <select
+                    className={styles.input}
+                    value={mode}
+                    onChange={e => onModeChange(e.target.value)}
+                >
+                    <option value="project">{`Project size (${original.current.width}×${original.current.height})`}</option>
+                    <option value="fill">{`Fill this screen (${fill.width}×${fill.height})`}</option>
+                    <option value="custom">{'Custom…'}</option>
+                </select>
+                {mode === 'custom' ? (
+                    <React.Fragment>
+                        <input
+                            className={`${styles.input} ${styles.sizeInput}`}
+                            type="number"
+                            min={16}
+                            max={4096}
+                            aria-label="Stage width"
+                            value={(custom || target).width}
+                            onChange={e => setCustom({width: e.target.value, height: (custom || target).height})}
+                        />
+                        <span>{'×'}</span>
+                        <input
+                            className={`${styles.input} ${styles.sizeInput}`}
+                            type="number"
+                            min={16}
+                            max={4096}
+                            aria-label="Stage height"
+                            value={(custom || target).height}
+                            onChange={e => setCustom({width: (custom || target).width, height: e.target.value})}
+                        />
+                        <button
+                            className={`${styles.button} ${styles.primary}`}
+                            disabled={!custom}
+                            onClick={() => {
+                                saveProfile(custom);
+                                setCustom(null);
+                            }}
+                        >{'Apply'}</button>
+                    </React.Fragment>
+                ) : null}
+                <span className={styles.muted}>
+                    {profile ? 'Saved with the project.' : 'Uses the project’s own size.'}
+                </span>
+                <span className={styles.spacer} />
+                <label className={styles.check}>
+                    <input
+                        type="checkbox"
+                        checked={device.controls}
+                        onChange={e => setDevice({controls: e.target.checked})}
+                    />{'On-screen controls'}
+                </label>
+                <label className={styles.check}>
+                    <input
+                        type="checkbox"
+                        checked={device.touch !== false}
+                        onChange={e => setDevice({touch: e.target.checked})}
+                    />{'Touch cursor'}
+                </label>
+                <span className={styles.muted}>{`${dw}×${dh} · ${Math.round(scale * 100)}%`}</span>
             </div>
             <div
                 className={styles.deviceStageArea}
@@ -196,7 +308,10 @@ const DevicePreview = ({vm, customStageSize}) => {
                             <div className={styles.touchControls}>
                                 <div
                                     className={styles.dpad}
-                                    style={{gridTemplateColumns: `repeat(3, ${padSize}px)`, gridTemplateRows: `repeat(3, ${padSize}px)`}}
+                                    style={{
+                                        gridTemplateColumns: `repeat(3, ${padSize}px)`,
+                                        gridTemplateRows: `repeat(3, ${padSize}px)`
+                                    }}
                                 >
                                     <PadButton vm={vm} name="up" size={padSize} style={{gridColumn: 2, gridRow: 1}} />
                                     <PadButton vm={vm} name="left" size={padSize} style={{gridColumn: 1, gridRow: 2}} />
@@ -204,12 +319,7 @@ const DevicePreview = ({vm, customStageSize}) => {
                                     <PadButton vm={vm} name="down" size={padSize} style={{gridColumn: 2, gridRow: 3}} />
                                 </div>
                                 <div className={styles.actionButtons}>
-                                    <PadButton
-                                        round
-                                        vm={vm}
-                                        name="space"
-                                        size={padSize * 1.5}
-                                    />
+                                    <PadButton round vm={vm} name="space" size={padSize * 1.5} />
                                 </div>
                             </div>
                         ) : null}

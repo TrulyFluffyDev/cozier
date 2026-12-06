@@ -9,6 +9,8 @@ import penInsetIconURL from './pen/pen-small.svg';
 
 import stageScreenshotsIconURL from './stage-screenshots/stage-screenshots.svg';
 import stageScreenshotsInsetIconURL from './stage-screenshots/stage-screenshots-small.svg';
+import devicesIconURL from './snowfall-devices/devices.svg';
+import devicesInsetIconURL from './snowfall-devices/devices-small.svg';
 
 import videoSensingIconURL from './videoSensing/video-sensing.png';
 import videoSensingInsetIconURL from './videoSensing/video-sensing-small.svg';
@@ -108,6 +110,16 @@ export default [
         iconURL: stageScreenshotsIconURL,
         insetIconURL: stageScreenshotsInsetIconURL,
         description: 'Take pictures of the stage and use them as costumes or backdrops.',
+        tags: ['tw'],
+        featured: true
+    },
+    {
+        // plus: ships with this editor
+        name: 'Devices',
+        extensionId: 'snowfallDevices',
+        iconURL: devicesIconURL,
+        insetIconURL: devicesInsetIconURL,
+        description: 'Make one game work on phones, tablets, desktops and TVs.',
         tags: ['tw'],
         featured: true
     },

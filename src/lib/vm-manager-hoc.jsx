@@ -15,6 +15,7 @@ import {
 } from '../reducers/project-state';
 import log from './log';
 import {EXTENSION_ID as STAGE_SCREENSHOTS_ID, createStageScreenshots} from '../plus/extensions/stage-screenshots';
+import {EXTENSION_ID as DEVICES_ID, createDevices} from '../plus/extensions/devices';
 
 /**
  * List of fonts that could be used by security prompts.
@@ -54,6 +55,10 @@ const vmManagerHOC = function (WrappedComponent) {
                 this.props.vm.extensionManager.addBuiltinExtension(
                     STAGE_SCREENSHOTS_ID,
                     createStageScreenshots(this.props.vm)
+                );
+                this.props.vm.extensionManager.addBuiltinExtension(
+                    DEVICES_ID,
+                    createDevices(this.props.vm)
                 );
                 this.props.vm.initialized = true;
                 this.props.vm.setLocale(this.props.locale, this.props.messages);
