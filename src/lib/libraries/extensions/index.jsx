@@ -19,6 +19,8 @@ import physicsIconURL from './cozier-physics/banner.svg';
 import physicsInsetIconURL from './cozier-physics/inset.svg';
 import sleeprIconURL from './cozier-sleepr/banner.svg';
 import sleeprInsetIconURL from './cozier-sleepr/inset.svg';
+import particlesIconURL from './cozier-particles/banner.svg';
+import particlesInsetIconURL from './cozier-particles/inset.svg';
 
 import videoSensingIconURL from './videoSensing/video-sensing.png';
 import videoSensingInsetIconURL from './videoSensing/video-sensing-small.svg';
@@ -137,6 +139,15 @@ export default [
         iconURL: animationIconURL,
         insetIconURL: animationInsetIconURL,
         description: 'Named clips, frame events, fades and smooth tweens with easing.',
+        tags: ['tw'],
+        featured: true
+    },
+    {
+        name: 'Particles & Light',
+        extensionId: 'cozierParticles',
+        iconURL: particlesIconURL,
+        insetIconURL: particlesInsetIconURL,
+        description: 'Sparks, smoke, fire and magic emitters, plus soft lights and darkness.',
         tags: ['tw'],
         featured: true
     },

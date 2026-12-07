@@ -16,6 +16,7 @@ import {copyText} from '../workspace';
 import * as ops from './vector-ops';
 import * as batch from './costume-batch';
 import * as plugins from '../plugins';
+import * as packs from './asset-packs';
 import styles from './design-bar.css';
 
 const Icon = ({d, title}) => (
@@ -392,6 +393,16 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
                                     run(ops.pathOp)('reverse'); close();
                                 }}
                             >{'Reverse path'}</MenuItem>
+                            <MenuItem
+                                disabled={rootCount < 2} hint="bottom shape clips the rest" onClick={() => {
+                                    run(ops.clipMask)(); close();
+                                }}
+                            >{'Clipping mask'}</MenuItem>
+                            <MenuItem
+                                disabled={none} hint="undo a clipping mask" onClick={() => {
+                                    run(ops.releaseMask)(); close();
+                                }}
+                            >{'Release mask'}</MenuItem>
                             <div className={styles.menuNote}>{'Edit points with the Reshape tool (second tool). Gradients are in the Fill color picker.'}</div>
                         </React.Fragment>
                     )}
@@ -539,6 +550,9 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
                         </div>
                     )}
                 </Menu>
+                <Menu label="Packs" title="Asset packs: reusable groups of costumes with tags and license info" wide>
+                    {() => <PacksPanel vm={vm} chosen={chosen} />}
+                </Menu>
                 <Menu label="History" title="Snapshots of this costume you can compare and restore" wide>
                     {() => (
                         <div className={styles.menuBody}>
@@ -681,6 +695,67 @@ const StagePreview = ({vm}) => {
     );
 };
 StagePreview.propTypes = {vm: PropTypes.object};
+
+// Asset packs: save the checked costumes as a pack, search packs, add them to this sprite, share as files
+const PacksPanel = ({vm, chosen}) => {
+    const [list, setList] = useState(null);
+    const [query, setQuery] = useState('');
+    const [name, setName] = useState('');
+    const [tags, setTags] = useState('');
+    const [license, setLicense] = useState(packs.LICENSES[0]);
+    const [message, setMessage] = useState('');
+    const reload = () => packs.listPacks().then(setList, () => setList([]));
+    useEffect(() => {
+        reload();
+    }, []);
+    const stop = e => e.stopPropagation();
+    const done = text => {
+        setMessage(text);
+        reload();
+    };
+    const shown = (list || []).filter(p => packs.matches(p, query));
+    return (
+        <div className={styles.menuBody}>
+            <input className={styles.textInput} placeholder="Search packs, tags, licenses…" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={stop} />
+            <div className={styles.costumeList}>
+                {list === null ? <div className={styles.menuNote}>{'Loading…'}</div> : null}
+                {list && !shown.length ? <div className={styles.menuNote}>{list.length ? 'No pack matches.' : 'No packs yet. Save some costumes below.'}</div> : null}
+                {shown.map(p => (
+                    <div key={p.id} className={styles.snap}>
+                        <img className={styles.snapThumb} alt="" src={p.items[0] ? p.items[0].data : ''} />
+                        <span className={styles.layerName} title={`${p.license}${p.tags.length ? ` · ${p.tags.join(', ')}` : ''}`}>
+                            {`${p.name} (${p.items.length})`}
+                            <span className={styles.menuHint}>{` ${p.license}`}</span>
+                        </span>
+                        <button className={styles.chip} title="Add these costumes to this sprite" onClick={() => packs.addPackToSprite(vm, p).then(() => done(`Added ${p.name}`))}>{'Add'}</button>
+                        <button className={styles.chip} title="Save as a .cozierpack file to share" onClick={() => downloadBlob(`${p.name}.cozierpack`, packs.exportPack(p))}>{'↓'}</button>
+                        <button className={styles.chip} title="Delete this pack" onClick={() => packs.deletePack(p.id).then(() => done(`Deleted ${p.name}`))}>{'✕'}</button>
+                    </div>
+                ))}
+            </div>
+            <div className={styles.menuLabel}>{`Save ${chosen.length} checked costume${chosen.length === 1 ? '' : 's'} as a pack`}</div>
+            <input className={styles.textInput} placeholder="Pack name" value={name} onChange={e => setName(e.target.value)} onKeyDown={stop} />
+            <input className={styles.textInput} placeholder="Tags, comma separated (e.g. hero, walk)" value={tags} onChange={e => setTags(e.target.value)} onKeyDown={stop} />
+            <div className={styles.chips}>
+                <select className={styles.textInput} value={license} onChange={e => setLicense(e.target.value)}>
+                    {packs.LICENSES.map(l => <option key={l} value={l}>{l}</option>)}
+                </select>
+                <button
+                    className={styles.chip}
+                    onClick={() => packs.createPack(vm, chosen, {name: name || 'My pack', tags, license}).then(p => done(`Saved ${p.name}`))}
+                >{'Save pack'}</button>
+            </div>
+            <button
+                className={styles.chip}
+                onClick={() => pickFile('.cozierpack,application/json').then(file => file && packs.importPackFile(file))
+                    .then(p => p && done(`Imported ${p.name}`), e => setMessage(e.message))}
+            >{'Import a pack file…'}</button>
+            {message ? <div className={styles.menuNote}>{message}</div> : null}
+            <div className={styles.menuNote}>{'Pick which costumes to save in the Costumes menu. Packs stay on this device; share them as files.'}</div>
+        </div>
+    );
+};
+PacksPanel.propTypes = {chosen: PropTypes.arrayOf(PropTypes.number), vm: PropTypes.object};
 
 const LayersList = ({onChange}) => {
     const [, setTick] = useState(0);

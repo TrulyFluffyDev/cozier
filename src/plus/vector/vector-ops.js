@@ -536,6 +536,38 @@ const optimize = () => {
     });
     return changed;
 };
+// Clipping mask: the bottom selected shape clips everything above it (stays editable)
+const clipMask = () => {
+    const items = sortBottomToTop(roots());
+    if (items.length < 2) return false;
+    const top = items[items.length - 1];
+    const group = new paper.Group();
+    group.insertAbove(top);
+    group.addChildren(items);
+    group.clipped = true;
+    group.name = 'Clipping mask';
+    deselectAll();
+    group.selected = true;
+    return true;
+};
+
+const releaseMask = () => {
+    let changed = false;
+    roots().forEach(item => {
+        if (!(item instanceof paper.Group) || !item.clipped) return;
+        const kids = item.children.slice();
+        kids.forEach(k => {
+            k.clipMask = false;
+        });
+        if (kids[0] && !kids[0].fillColor && !kids[0].strokeColor) kids[0].fillColor = '#cccccc';
+        item.clipped = false;
+        kids.forEach(k => k.insertBelow(item));
+        item.remove();
+        changed = true;
+    });
+    return changed;
+};
+
 export {
     SCALE,
     getPaintLayer,
@@ -564,5 +596,7 @@ export {
     mirror,
     radialRepeat,
     stats,
-    optimize
+    optimize,
+    clipMask,
+    releaseMask
 };

@@ -69,6 +69,8 @@ class PaintEditorWrapper extends React.Component {
         this.props.vm.runtime.fontManager.off('change', this.handleUpdateFonts);
         if (this.unsubscribePlus) this.unsubscribePlus();
         if (this.designObserver) this.designObserver.disconnect();
+        if (this.topObserver) this.topObserver.disconnect();
+        cancelAnimationFrame(this.resizeFrame);
     }
     setPaintMain (el) {
         this.paintMain = el;
@@ -76,6 +78,21 @@ class PaintEditorWrapper extends React.Component {
     ensureDesignHost () {
         const top = this.paintMain && this.paintMain.querySelector('[class*="paint-editor_editor-container-top_"]');
         if (!top) return;
+        // scratch-paint sizes its canvas only on window resize: re-measure whenever the toolbar
+        // area changes height (design bar loading in, wrapping, tool options), so it never stretches
+        if (this.observedTop !== top && typeof ResizeObserver !== 'undefined') {
+            if (this.topObserver) this.topObserver.disconnect();
+            this.observedTop = top;
+            let lastHeight = -1;
+            this.topObserver = new ResizeObserver(entries => {
+                const height = Math.round(entries[0].contentRect.height);
+                if (height === lastHeight) return;
+                lastHeight = height;
+                cancelAnimationFrame(this.resizeFrame);
+                this.resizeFrame = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+            });
+            this.topObserver.observe(top);
+        }
         if (this.state.designHost && top.contains(this.state.designHost)) return;
         const host = document.createElement('div');
         host.dataset.plusDesignBar = 'true';
@@ -143,7 +160,9 @@ class PaintEditorWrapper extends React.Component {
                     />
                 </div>
                 {this.state.designHost ? ReactDOM.createPortal(
-                    <React.Suspense fallback={null}><DesignBar vm={vm} /></React.Suspense>,
+                    <React.Suspense fallback={<div style={{height: '1.75rem'}} />}>
+                        <DesignBar vm={vm} />
+                    </React.Suspense>,
                     this.state.designHost
                 ) : null}
             </div>
