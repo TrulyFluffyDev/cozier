@@ -16,6 +16,7 @@ import AudioEffects from '../lib/audio/audio-effects.js';
 import SoundEditorComponent from '../components/sound-editor/sound-editor.jsx';
 import AudioBufferPlayer from '../lib/audio/audio-buffer-player.js';
 import log from '../lib/log.js';
+import AudioTools from '../plus/audio/audio-tools.jsx';
 
 const UNDO_STACK_SIZE = 99;
 
@@ -45,7 +46,11 @@ class SoundEditor extends React.Component {
             'handleKeyPress',
             'handleContainerClick',
             'setRef',
-            'resampleBufferToRate'
+            'resampleBufferToRate',
+            'handlePlaybackEnded',
+            'handleToggleLoop',
+            'handleApplySamples',
+            'getSamples'
         ]);
         this.state = {
             copyBuffer: null,
@@ -175,7 +180,25 @@ class SoundEditor extends React.Component {
             this.state.trimStart || 0,
             this.state.trimEnd || 1,
             this.handleUpdatePlayhead,
-            this.handleStoppedPlaying);
+            this.handlePlaybackEnded);
+    }
+    // plus: loop playback and the audio tools
+    handlePlaybackEnded () {
+        if (this.state.loop) this.handlePlay();
+        else this.handleStoppedPlaying();
+    }
+    handleToggleLoop () {
+        this.setState({loop: !this.state.loop});
+    }
+    getSamples () {
+        return this.audioBufferPlayer ? this.audioBufferPlayer.buffer.getChannelData(0) : this.props.samples;
+    }
+    handleApplySamples (samples, keepSelection) {
+        this.submitNewSamples(samples, this.audioBufferPlayer.buffer.sampleRate).then(success => {
+            if (!success) return;
+            if (keepSelection) this.handlePlay();
+            else this.setState({trimStart: null, trimEnd: null}, this.handlePlay);
+        });
     }
     handleStopPlaying () {
         this.audioBufferPlayer.stop();
@@ -436,6 +459,7 @@ class SoundEditor extends React.Component {
     }
     render () {
         const {effectTypes} = AudioEffects;
+        const rate = this.audioBufferPlayer ? this.audioBufferPlayer.buffer.sampleRate : this.props.sampleRate;
         return (
             <SoundEditorComponent
                 isStereo={this.props.isStereo}
@@ -472,6 +496,19 @@ class SoundEditor extends React.Component {
                 onSofter={this.effectFactory(effectTypes.SOFTER)}
                 onStop={this.handleStopPlaying}
                 onUndo={this.handleUndo}
+                audioTools={
+                    <AudioTools
+                        getSamples={this.getSamples}
+                        loop={!!this.state.loop}
+                        name={this.props.name}
+                        playhead={this.state.playhead}
+                        sampleRate={rate}
+                        trimEnd={this.state.trimEnd}
+                        trimStart={this.state.trimStart}
+                        onApply={this.handleApplySamples}
+                        onToggleLoop={this.handleToggleLoop}
+                    />
+                }
             />
         );
     }

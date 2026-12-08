@@ -805,29 +805,49 @@
     padding: 0.25rem;
 }
 
-/* Tool column: one slim column of tools */
+/* Tools: a floating, scrollable bar over the left of the canvas */
 .paint-host [class*="paint-editor_top-align-row_"] {
+    position: relative;
     padding-top: 0.375rem;
 }
 
 .paint-host [class*="paint-editor_mode-selector_"] {
+    position: absolute;
+    z-index: 5;
+    top: 0.875rem;
+    left: 0.5rem;
     flex-direction: column;
     flex-wrap: nowrap;
     justify-content: flex-start;
-    width: 2.25rem;
-    margin-right: 0.25rem;
+    width: auto;
+    max-height: calc(100% - 4.25rem);
+    margin: 0;
+    padding: 0.25rem;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: none;
+    border-radius: 0.75rem;
+    background: var(--ui-primary);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), 0 0 0 1px var(--ui-black-transparent);
+}
+
+.paint-host [class*="paint-editor_mode-selector_"]::-webkit-scrollbar {
+    display: none;
 }
 
 .paint-host [class*="tool-select-base_mod-tool-select_"] {
+    flex-shrink: 0;
     width: 2rem;
     height: 2rem;
     margin: 0 0 0.125rem;
     padding: 0.3125rem;
     border-radius: 0.5rem;
+    transition: background-color 0.12s ease, transform 0.12s ease;
 }
 
 .paint-host [class*="tool-select-base_mod-tool-select_"]:hover:not([class*="is-selected"]) {
     background: var(--looks-light-transparent);
+    transform: scale(1.06);
 }
 
 .paint-host [class*="tool-select-base_tool-select-icon_"] {
@@ -836,8 +856,8 @@
 }
 
 .paint-host [class*="paint-editor_controls-container_"] {
-    margin-left: 0.25rem;
-    margin-right: 0;
+    position: relative;
+    margin: 0;
 }
 
 .paint-host [class*="paint-editor_canvas-container_"] {
@@ -846,9 +866,25 @@
     overflow: hidden;
 }
 
+/* The bottom toolbar (convert, zoom, onion skin…) floats at the bottom left of the canvas */
 .paint-host [class*="paint-editor_canvas-controls_"] {
-    margin-top: 0.25rem;
-    height: 1.75rem;
+    position: absolute;
+    z-index: 5;
+    left: 0.5rem;
+    bottom: 0.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    height: auto;
+    margin: 0;
+    padding: 0.1875rem 0.25rem;
+    border-radius: 0.75rem;
+    background: var(--ui-primary);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), 0 0 0 1px var(--ui-black-transparent);
+}
+
+.paint-host [class*="paint-editor_canvas-controls_"] [class*="button-group_button-group_"] {
+    margin: 0;
 }
 
 .paint-host [class*="paint-editor_bitmap-button_"] {
@@ -866,6 +902,217 @@
 /* The editor is vector-first: no "Convert to Bitmap" button on vector costumes */
 :global(html.cozier-paint-vector) .paint-host [class*="paint-editor_bitmap-button_"] {
     display: none;
+}
+
+/* ---------- Costumes: a horizontal strip on top ---------- */
+.costume-strip {
+    flex-direction: column;
+    min-width: 0;
+}
+
+.costume-strip > [class*="selector_wrapper_"] {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    width: auto;
+    border-bottom: 1px solid var(--ui-black-transparent);
+    border-top-right-radius: 0.5rem;
+    z-index: 20;
+}
+
+.costume-strip [class*="selector_list-area_"] {
+    flex-direction: row;
+    align-items: center;
+    width: 0;
+    height: 4.5rem;
+    padding: 0 0.25rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+.costume-strip [class*="selector_list-area_"]::after {
+    width: 0.5rem;
+    height: 1px;
+}
+
+.costume-strip [class*="selector_list-item_"] {
+    flex-shrink: 0;
+    width: 4.25rem;
+    height: 3.875rem;
+    margin: 0 0.1875rem;
+}
+
+.costume-strip [class*="selector_new-buttons_"] {
+    position: relative;
+    bottom: auto;
+    flex-direction: row;
+    width: 3.75rem;
+    padding: 0;
+}
+
+.costume-strip [class*="selector_new-buttons_"]::before {
+    display: none;
+}
+
+/* the add-costume menu opens downwards from the strip */
+.costume-strip [class*="action-menu_menu-container_"] {
+    flex-direction: column;
+}
+
+.costume-strip [class*="action-menu_more-buttons-outer_"] {
+    top: 1.375rem;
+    bottom: auto;
+    left: 50%;
+    margin: 0 0 0 -1.125rem;
+    padding: 1.375rem 0 0;
+    border-radius: 0 0 2.25rem 2.25rem;
+}
+
+.costume-strip > [class*="asset-panel_detail-area_"] {
+    min-height: 0;
+    border-left: 0;
+    border-right: 0;
+}
+
+/* ---------- Mini stage (costume editor) ---------- */
+.stage-slot {
+    display: contents;
+}
+
+.mini-column {
+    position: relative;
+}
+
+.mini-stage {
+    position: absolute;
+    z-index: 30;
+    right: calc(100% + 0.75rem);
+    bottom: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    padding: 0.25rem 0.375rem 0.375rem;
+    border-radius: 0.75rem;
+    background: var(--ui-primary);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28), 0 0 0 1px var(--ui-black-transparent);
+    animation: cozier-rise-in 0.2s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.mini-stage [class*="stage-header_stage-size-toggle-group_"],
+.mini-stage [class*="stage-header_stage-size-row_"] > :last-child > :not(:last-child) {
+    display: none;
+}
+
+.mini-stage-min [class*="stage-wrapper_stage-wrapper_"] {
+    display: none;
+}
+
+.mini-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0 0.125rem;
+    font-size: 0.6875rem;
+    font-weight: bold;
+}
+
+.mini-title {
+    flex: 1;
+    opacity: 0.75;
+}
+
+.mini-stage-min .mini-title {
+    padding-right: 0.5rem;
+}
+
+.mini-button {
+    width: 1.5rem;
+    height: 1.375rem;
+    border: 0;
+    border-radius: 0.375rem;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.mini-button:hover {
+    background: var(--looks-light-transparent);
+}
+
+/* Focus mode in the costume editor: drop the sprite list, keep the mini stage */
+:global(html.cozier-focus-code) .mini-column.mini-column {
+    display: flex !important;
+    width: 0 !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+:global(html.cozier-focus-code) .mini-column [class*="gui_target-wrapper_"] {
+    display: none;
+}
+
+/* ---------- Motion: smooth slide + fade ---------- */
+@keyframes cozier-slide-in {
+    from {
+        opacity: 0;
+        transform: translateX(0.875rem);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@keyframes cozier-rise-in {
+    from {
+        opacity: 0;
+        transform: translateY(1rem) scale(0.99);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@keyframes cozier-sink-out {
+    to {
+        opacity: 0;
+        transform: translateY(1rem) scale(0.99);
+    }
+}
+
+/* Code / Costumes / Sounds / Particles */
+:global(.react-tabs__tab-panel--selected),
+[class*="react-tabs__tab-panel--selected"] {
+    animation: cozier-slide-in 0.22s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+/* Code area when switching sprites (or to and from the stage), costumes when switching costumes */
+:global(.cozier-anim-slide) {
+    animation: cozier-slide-in 0.22s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+/* Extension (and other) libraries in and out */
+[class*="modal_full-screen_"] {
+    animation: cozier-rise-in 0.22s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+[class*="modal_full-screen_"].library-closing {
+    animation: cozier-sink-out 0.16s ease-in forwards;
+    pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :global(.react-tabs__tab-panel--selected),
+    [class*="react-tabs__tab-panel--selected"],
+    :global(.cozier-anim-slide),
+    [class*="modal_full-screen_"],
+    [class*="modal_full-screen_"].library-closing,
+    .mini-stage {
+        animation: none;
+    }
 }
 
 /* ---------- SLEEPR ---------- */

@@ -20,6 +20,7 @@ import {EXTENSION_ID as DATA_ID, createData} from '../plus/extensions/data';
 import {EXTENSION_ID as ANIMATION_ID, createAnimation} from '../plus/extensions/animation';
 import {EXTENSION_ID as PHYSICS_ID, createPhysics} from '../plus/extensions/physics';
 import {EXTENSION_ID as SLEEPR_ID, createSleepr} from '../plus/extensions/sleepr';
+import {getStatus as getSleeprStatus, subscribe as subscribeSleepr} from '../plus/sleepr/client';
 import {EXTENSION_ID as PARTICLES_ID, createParticles} from '../plus/extensions/particles';
 
 /**
@@ -66,8 +67,21 @@ const vmManagerHOC = function (WrappedComponent) {
                     createDevices(this.props.vm)
                 );
                 [[DATA_ID, createData], [ANIMATION_ID, createAnimation],
-                    [PHYSICS_ID, createPhysics], [SLEEPR_ID, createSleepr], [PARTICLES_ID, createParticles]]
+                    [PHYSICS_ID, createPhysics], [SLEEPR_ID, createSleepr],
+                    [PARTICLES_ID, () => createParticles(this.props.vm)]]
                     .forEach(([id, create]) => this.props.vm.extensionManager.addBuiltinExtension(id, create()));
+                // plus: Cozier features are part of the editor, not add-ons: their blocks are always there
+                // (SLEEPR joins once an account is connected)
+                [ANIMATION_ID, PARTICLES_ID, PHYSICS_ID, DATA_ID, DEVICES_ID, STAGE_SCREENSHOTS_ID]
+                    .forEach(id => this.props.vm.extensionManager.loadExtensionIdSync(id));
+                const loadSleepr = () => {
+                    const em = this.props.vm.extensionManager;
+                    if (getSleeprStatus().signedIn && !em.isExtensionLoaded(SLEEPR_ID)) {
+                        em.loadExtensionIdSync(SLEEPR_ID);
+                    }
+                };
+                loadSleepr();
+                subscribeSleepr(loadSleepr);
                 this.props.vm.initialized = true;
                 this.props.vm.setLocale(this.props.locale, this.props.messages);
             }

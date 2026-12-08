@@ -5,7 +5,6 @@
 
 import PropTypes from 'prop-types';
 import React, {useEffect, useRef, useState} from 'react';
-import ReactDOM from 'react-dom';
 import {connect} from 'react-redux';
 import paper from '@turbowarp/paper';
 
@@ -17,6 +16,8 @@ import * as ops from './vector-ops';
 import * as batch from './costume-batch';
 import * as plugins from '../plugins';
 import * as packs from './asset-packs';
+import {getState as getPlusState} from '../store';
+import {toggleFocus} from '../look';
 import styles from './design-bar.css';
 
 const Icon = ({d, title}) => (
@@ -221,7 +222,6 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
     const [effectSize, setEffectSize] = useState(3);
     const [picked, setPicked] = useState(null); // costume indexes for batch edits (null = current only)
     const [renamePattern, setRenamePattern] = useState('walk_##');
-    const [preview, setPreview] = useState(false);
     const [pluginTools, setPluginTools] = useState(plugins.getTools());
     const refresh = () => setTick(t => t + 1);
 
@@ -297,29 +297,6 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
 
     return (
         <div className={styles.bar}>
-            <div className={styles.group}>
-                <NumberField label="X" title="Horizontal position of the selection's center (from the rotation center)" disabled={none} value={geometry ? geometry.x : null} onCommit={v => run(ops.setGeometry)('x', v)} />
-                <NumberField label="Y" title="Vertical position of the selection's center (up is positive, like Scratch)" disabled={none} value={geometry ? geometry.y : null} onCommit={v => run(ops.setGeometry)('y', v)} />
-                <NumberField label="W" title="Width in pixels" disabled={none} value={geometry ? geometry.w : null} onCommit={v => run(ops.setGeometry)('w', v, keepRatio)} />
-                <NumberField label="H" title="Height in pixels" disabled={none} value={geometry ? geometry.h : null} onCommit={v => run(ops.setGeometry)('h', v, keepRatio)} />
-                <ToolButton icon="link" title={keepRatio ? 'Keep proportions: on' : 'Keep proportions: off'} active={keepRatio} onClick={() => setKeepRatio(!keepRatio)} />
-            </div>
-            <div className={styles.group}>
-                <ToolButton icon="left" title="Align left edges" disabled={rootCount < 2} onClick={() => run(ops.align)('left')} />
-                <ToolButton icon="hcenter" title="Align horizontal centers" disabled={rootCount < 2} onClick={() => run(ops.align)('hcenter')} />
-                <ToolButton icon="right" title="Align right edges" disabled={rootCount < 2} onClick={() => run(ops.align)('right')} />
-                <ToolButton icon="top" title="Align top edges" disabled={rootCount < 2} onClick={() => run(ops.align)('top')} />
-                <ToolButton icon="vcenter" title="Align vertical centers" disabled={rootCount < 2} onClick={() => run(ops.align)('vcenter')} />
-                <ToolButton icon="bottom" title="Align bottom edges" disabled={rootCount < 2} onClick={() => run(ops.align)('bottom')} />
-                <ToolButton icon="distH" title="Space evenly left to right (3+ shapes)" disabled={rootCount < 3} onClick={() => run(ops.distribute)('h')} />
-                <ToolButton icon="distV" title="Space evenly top to bottom (3+ shapes)" disabled={rootCount < 3} onClick={() => run(ops.distribute)('v')} />
-            </div>
-            <div className={styles.group}>
-                <ToolButton icon="union" title="Union: merge shapes into one" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('union')} />
-                <ToolButton icon="subtract" title="Subtract: cut the top shapes out of the bottom one" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('subtract')} />
-                <ToolButton icon="intersect" title="Intersect: keep only where shapes overlap" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('intersect')} />
-                <ToolButton icon="exclude" title="Exclude: remove where shapes overlap" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('exclude')} />
-            </div>
             <div className={styles.group}>
                 <Menu label="Arrange" title="Rotate, center, mirror and repeat">
                     {close => (
@@ -627,6 +604,35 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
                     )}
                 </Menu>
             </div>
+            {none ? null : (
+                <div className={styles.group}>
+                    <NumberField label="X" title="Horizontal position of the selection's center (from the rotation center)" disabled={none} value={geometry ? geometry.x : null} onCommit={v => run(ops.setGeometry)('x', v)} />
+                    <NumberField label="Y" title="Vertical position of the selection's center (up is positive, like Scratch)" disabled={none} value={geometry ? geometry.y : null} onCommit={v => run(ops.setGeometry)('y', v)} />
+                    <NumberField label="W" title="Width in pixels" disabled={none} value={geometry ? geometry.w : null} onCommit={v => run(ops.setGeometry)('w', v, keepRatio)} />
+                    <NumberField label="H" title="Height in pixels" disabled={none} value={geometry ? geometry.h : null} onCommit={v => run(ops.setGeometry)('h', v, keepRatio)} />
+                    <ToolButton icon="link" title={keepRatio ? 'Keep proportions: on' : 'Keep proportions: off'} active={keepRatio} onClick={() => setKeepRatio(!keepRatio)} />
+                </div>
+            )}
+            {rootCount > 1 ? (
+                <div className={styles.group}>
+                    <ToolButton icon="left" title="Align left edges" disabled={rootCount < 2} onClick={() => run(ops.align)('left')} />
+                    <ToolButton icon="hcenter" title="Align horizontal centers" disabled={rootCount < 2} onClick={() => run(ops.align)('hcenter')} />
+                    <ToolButton icon="right" title="Align right edges" disabled={rootCount < 2} onClick={() => run(ops.align)('right')} />
+                    <ToolButton icon="top" title="Align top edges" disabled={rootCount < 2} onClick={() => run(ops.align)('top')} />
+                    <ToolButton icon="vcenter" title="Align vertical centers" disabled={rootCount < 2} onClick={() => run(ops.align)('vcenter')} />
+                    <ToolButton icon="bottom" title="Align bottom edges" disabled={rootCount < 2} onClick={() => run(ops.align)('bottom')} />
+                    <ToolButton icon="distH" title="Space evenly left to right (3+ shapes)" disabled={rootCount < 3} onClick={() => run(ops.distribute)('h')} />
+                    <ToolButton icon="distV" title="Space evenly top to bottom (3+ shapes)" disabled={rootCount < 3} onClick={() => run(ops.distribute)('v')} />
+                </div>
+            ) : null}
+            {ops.canBoolean() ? (
+                <div className={styles.group}>
+                    <ToolButton icon="union" title="Union: merge shapes into one" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('union')} />
+                    <ToolButton icon="subtract" title="Subtract: cut the top shapes out of the bottom one" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('subtract')} />
+                    <ToolButton icon="intersect" title="Intersect: keep only where shapes overlap" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('intersect')} />
+                    <ToolButton icon="exclude" title="Exclude: remove where shapes overlap" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('exclude')} />
+                </div>
+            ) : null}
             <div className={styles.end}>
                 <span
                     className={`${styles.perf} ${heavy ? styles.perfHeavy : ''}`}
@@ -637,64 +643,15 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
                 {heavy || perf.points > 400 ? (
                     <ToolButton label="Optimize" title="Simplify every path: same look, fewer points (undo with Ctrl+Z)" onClick={run(ops.optimize)} />
                 ) : null}
-                <ToolButton label="Preview" title="Show this costume at real size on the stage" active={preview} onClick={() => setPreview(!preview)} />
-            </div>
-            {preview ? <StagePreview vm={vm} /> : null}
-        </div>
-    );
-};
-
-// Docked preview: the costume at real stage size over the stage backdrop (or a plain background)
-const StagePreview = ({vm}) => {
-    const [bg, setBg] = useState('stage');
-    const host = document.querySelector('[class*="paint-editor_canvas-container_"]');
-    const target = vm.editingTarget;
-    if (!host || !target) return null;
-    const stage = vm.runtime.getTargetForStage();
-    const sw = vm.runtime.stageWidth || 480;
-    const sh = vm.runtime.stageHeight || 360;
-    const k = 220 / sw;
-    const costume = target.getCostumes()[target.currentCostume];
-    const scale = (target.isStage ? 1 : target.size / 100) / (costume.bitmapResolution || 1);
-    const x = target.isStage ? 0 : target.x;
-    const y = target.isStage ? 0 : target.y;
-    const rotate = !target.isStage && target.rotationStyle === 'all around' ? target.direction - 90 : 0;
-    const flip = !target.isStage && target.rotationStyle === 'left-right' && target.direction < 0 ? -1 : 1;
-    const backdrop = stage.getCostumes()[stage.currentCostume];
-    const background = {
-        stage: backdrop ? `center / 100% 100% url("${backdrop.asset.encodeDataURI()}") #fff` : '#fff',
-        light: '#ffffff',
-        dark: '#16191f',
-        checker: 'repeating-conic-gradient(#ccd3dd 0 25%, #fff 0 50%) 0 0 / 16px 16px'
-    }[bg];
-    return ReactDOM.createPortal(
-        <div className={styles.preview}>
-            <div className={styles.previewStage} style={{width: sw * k, height: sh * k, background}}>
-                <img
-                    alt=""
-                    src={costume.asset.encodeDataURI()}
-                    style={{
-                        position: 'absolute',
-                        left: ((sw / 2) + x - (costume.rotationCenterX * scale)) * k,
-                        top: ((sh / 2) - y - (costume.rotationCenterY * scale)) * k,
-                        width: costume.size[0] * (target.isStage ? 1 : target.size / 100) * k,
-                        height: costume.size[1] * (target.isStage ? 1 : target.size / 100) * k,
-                        transform: `rotate(${rotate}deg) scaleX(${flip})`,
-                        transformOrigin: `${costume.rotationCenterX * scale * k}px ${costume.rotationCenterY * scale * k}px`,
-                        opacity: 1 - (((target.effects && target.effects.ghost) || 0) / 100)
+                <ToolButton
+                    label="Focus" title="Focus: hide the sprite list so the canvas gets the room (the stage stays as a mini view)" active={!!getPlusState().focus} onClick={() => {
+                        toggleFocus(); refresh();
                     }}
                 />
             </div>
-            <div className={styles.chips}>
-                {['stage', 'checker', 'light', 'dark'].map(b => (
-                    <button key={b} className={`${styles.chip} ${bg === b ? styles.chipOn : ''}`} onClick={() => setBg(b)}>{b[0].toUpperCase() + b.slice(1)}</button>
-                ))}
-            </div>
-        </div>,
-        host
+        </div>
     );
 };
-StagePreview.propTypes = {vm: PropTypes.object};
 
 // Asset packs: save the checked costumes as a pack, search packs, add them to this sprite, share as files
 const PacksPanel = ({vm, chosen}) => {

@@ -14,6 +14,7 @@ import ReactDOM from 'react-dom';
 const DesignBar = React.lazy(() => import(/* webpackChunkName: "cozier-design" */ '../plus/vector/design-bar.jsx'));
 import {getState as getPlusState, subscribe as subscribePlus} from '../plus/store';
 import plusStyles from '../plus/plus.css';
+import {slideIn} from '../plus/motion';
 
 class PaintEditorWrapper extends React.Component {
     constructor (props) {
@@ -58,7 +59,11 @@ class PaintEditorWrapper extends React.Component {
             this.props.customStageSize !== nextProps.customStageSize ||
             this.state.fonts !== nextState.fonts;
     }
-    componentDidUpdate () {
+    componentDidUpdate (prevProps) {
+        // plus: slide the canvas in when switching costumes (Settings → Animate costume switching)
+        if (prevProps.imageId !== this.props.imageId && getPlusState().costumeMotion && this.paintMain) {
+            slideIn(this.paintMain.querySelector('[class*="paint-editor_canvas-container_"]'));
+        }
         if (this.paintMain && !this.observingPaintMain) {
             this.observingPaintMain = true;
             this.designObserver.observe(this.paintMain, {childList: true, subtree: true});
@@ -83,15 +88,13 @@ class PaintEditorWrapper extends React.Component {
         if (this.observedTop !== top && typeof ResizeObserver !== 'undefined') {
             if (this.topObserver) this.topObserver.disconnect();
             this.observedTop = top;
-            let lastHeight = -1;
-            this.topObserver = new ResizeObserver(entries => {
-                const height = Math.round(entries[0].contentRect.height);
-                if (height === lastHeight) return;
-                lastHeight = height;
+            this.topObserver = new ResizeObserver(() => {
                 cancelAnimationFrame(this.resizeFrame);
                 this.resizeFrame = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
             });
             this.topObserver.observe(top);
+            const canvasArea = this.paintMain.querySelector('[class*="paint-editor_controls-container_"]');
+            if (canvasArea) this.topObserver.observe(canvasArea);
         }
         if (this.state.designHost && top.contains(this.state.designHost)) return;
         const host = document.createElement('div');

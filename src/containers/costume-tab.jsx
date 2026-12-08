@@ -6,6 +6,7 @@ import VM from 'scratch-vm';
 
 import AssetPanel from '../components/asset-panel/asset-panel.jsx';
 import PaintEditorWrapper from './paint-editor-wrapper.jsx';
+import plusStyles from '../plus/plus.css';
 import {connect} from 'react-redux';
 import {handleFileUpload, costumeUpload} from '../lib/file-uploader.js';
 import errorBoundaryHOC from '../lib/error-boundary-hoc.jsx';
@@ -275,6 +276,7 @@ class CostumeTab extends React.Component {
         })) : [];
         return (
             <AssetPanel
+                panelClassName={plusStyles.costumeStrip}
                 buttons={[
                     {
                         title: intl.formatMessage(addLibraryMessage),

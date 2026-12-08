@@ -266,6 +266,7 @@ const SoundEditor = props => (
                 />
             </div>
         </div>
+        {props.audioTools}
         <div className={classNames(styles.row, styles.rowReverse)}>
             <div className={classNames(styles.roundButtonOuter, styles.inputGroup)}>
                 {props.playhead ? (
@@ -400,6 +401,7 @@ const SoundEditor = props => (
 );
 
 SoundEditor.propTypes = {
+    audioTools: PropTypes.node,
     isStereo: PropTypes.bool.isRequired,
     duration: PropTypes.number.isRequired,
     size: PropTypes.number.isRequired,

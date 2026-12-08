@@ -50,6 +50,17 @@ import addExtensionIcon from './icon--extensions.svg';
 import codeIcon from '!../../lib/tw-recolor/build!./icon--code.svg';
 import costumesIcon from '!../../lib/tw-recolor/build!./icon--costumes.svg';
 import soundsIcon from '!../../lib/tw-recolor/build!./icon--sounds.svg';
+import particlesIcon from '!../../lib/tw-recolor/build!./icon--particles.svg';
+import {usePlusState, setState as setPlusState} from '../../plus/store';
+import plusStyles from '../../plus/plus.css';
+
+// plus: the Particles tab loads when first opened
+const ParticlesTab = React.lazy(() => import(
+    /* webpackChunkName: "cozier-particles" */ '../../plus/particles/particles-tab.jsx'
+));
+const showMiniStage = () => setPlusState({miniStage: 'small'});
+const enlargeMiniStage = () => setPlusState({miniStage: 'large'});
+const minimizeMiniStage = () => setPlusState({miniStage: 'min'});
 
 const messages = defineMessages({
     addExtension: {
@@ -162,6 +173,7 @@ const GUIComponent = props => {
         vm,
         ...componentProps
     } = omit(props, 'dispatch');
+    const plus = usePlusState();
     if (children) {
         return <Box {...componentProps}>{children}</Box>;
     }
@@ -182,6 +194,8 @@ const GUIComponent = props => {
     );
     return (<MediaQuery minWidth={unconstrainedWidth}>{isUnconstrained => {
         const stageSize = resolveStageSize(stageSizeMode, isUnconstrained);
+        const miniStage = activeTabIndex === 1 && !isFullScreen;
+        const miniMode = plus.miniStage || 'small';
 
         const alwaysEnabledModals = (
             <React.Fragment>
@@ -389,6 +403,13 @@ const GUIComponent = props => {
                                             id="gui.gui.soundsTab"
                                         />
                                     </Tab>
+                                    <Tab className={tabClassNames.tab}>
+                                        <img
+                                            draggable={false}
+                                            src={particlesIcon()}
+                                        />
+                                        {'Particles'}
+                                    </Tab>
                                 </TabList>
                                 <TabPanel className={tabClassNames.tabPanel}>
                                     <Box className={styles.blocksWrapper}>
@@ -431,20 +452,66 @@ const GUIComponent = props => {
                                 <TabPanel className={tabClassNames.tabPanel}>
                                     {soundsTabVisible ? <SoundTab vm={vm} /> : null}
                                 </TabPanel>
+                                <TabPanel className={tabClassNames.tabPanel}>
+                                    {activeTabIndex === 3 ? (
+                                        <React.Suspense fallback={null}>
+                                            <ParticlesTab
+                                                vm={vm}
+                                                onActivateTab={onActivateTab}
+                                            />
+                                        </React.Suspense>
+                                    ) : null}
+                                </TabPanel>
                             </Tabs>
                             {backpackVisible ? (
                                 <Backpack host={backpackHost} />
                             ) : null}
                         </Box>
 
-                        <Box className={classNames(styles.stageAndTargetWrapper, styles[stageSize])}>
-                            <StageWrapper
-                                isFullScreen={isFullScreen}
-                                isRendererSupported={isRendererSupported()}
-                                isRtl={isRtl}
-                                stageSize={stageSize}
-                                vm={vm}
-                            />
+                        <Box
+                            className={classNames(styles.stageAndTargetWrapper, styles[stageSize], {
+                                [plusStyles.miniColumn]: miniStage
+                            })}
+                        >
+                            {/* plus: while editing costumes the stage becomes a mini view */}
+                            <div
+                                className={miniStage ? classNames(plusStyles.miniStage, {
+                                    [plusStyles.miniStageMin]: miniMode === 'min'
+                                }) : plusStyles.stageSlot}
+                            >
+                                {miniStage ? (
+                                    <div className={plusStyles.miniBar}>
+                                        <span className={plusStyles.miniTitle}>{'Stage'}</span>
+                                        {miniMode === 'min' ? (
+                                            <button
+                                                className={plusStyles.miniButton}
+                                                title="Show the stage"
+                                                onClick={showMiniStage}
+                                            >{'▴'}</button>
+                                        ) : (
+                                            <React.Fragment>
+                                                <button
+                                                    className={plusStyles.miniButton}
+                                                    title={miniMode === 'large' ? 'Smaller' : 'Larger'}
+                                                    onClick={miniMode === 'large' ? showMiniStage : enlargeMiniStage}
+                                                >{miniMode === 'large' ? '⤡' : '⤢'}</button>
+                                                <button
+                                                    className={plusStyles.miniButton}
+                                                    title="Minimize"
+                                                    onClick={minimizeMiniStage}
+                                                >{'—'}</button>
+                                            </React.Fragment>
+                                        )}
+                                    </div>
+                                ) : null}
+                                <StageWrapper
+                                    isFullScreen={isFullScreen}
+                                    isRendererSupported={isRendererSupported()}
+                                    isRtl={isRtl}
+                                    stageSize={miniStage ? (miniMode === 'large' ? 'large' : 'small') : stageSize}
+                                    vm={vm}
+                                />
+                            </div>
                             <Box className={styles.targetWrapper}>
                                 <TargetPane
                                     stageSize={stageSize}

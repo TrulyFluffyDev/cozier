@@ -10,6 +10,7 @@ import PopoutStage from './popout-stage.jsx';
 import {getAction, registerActions, setState, usePlusState} from '../store';
 import {getProfiles, detectCategory, clampSize} from '../devices';
 import {applyLookClasses, toggleFocus, toggleLook} from '../look';
+import {watchSpriteSwitch} from '../motion';
 import '../look.css';
 
 import {activateTab, BLOCKS_TAB_INDEX, COSTUMES_TAB_INDEX, SOUNDS_TAB_INDEX} from '../../reducers/editor-tab';
@@ -34,6 +35,7 @@ const PlusLayer = props => {
             showCodeTab: () => dispatch(activateTab(BLOCKS_TAB_INDEX)),
             showCostumesTab: () => dispatch(activateTab(COSTUMES_TAB_INDEX)),
             showSoundsTab: () => dispatch(activateTab(SOUNDS_TAB_INDEX)),
+            showParticlesTab: () => dispatch(activateTab(3)),
             openSpriteLibrary: () => dispatch(openSpriteLibrary()),
             openExtensionLibrary: () => dispatch(openExtensionLibrary()),
             advancedSettings: () => dispatch(openSettingsModal()),
@@ -52,6 +54,9 @@ const PlusLayer = props => {
             }
         });
     }, [theme]);
+
+    // Slide the code area in when switching sprites
+    useEffect(() => (isPlayerOnly ? null : watchSpriteSwitch(vm)), [vm, isPlayerOnly]);
 
     // Workspace look (optional refresh) and Focus mode
     useEffect(() => {

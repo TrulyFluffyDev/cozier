@@ -15,6 +15,7 @@ import RemovedTrademarks from '../tw-removed-trademarks/removed-trademarks.jsx';
 import {APP_NAME} from '../../lib/brand.js';
 
 import styles from './library.css';
+import plusStyles from '../../plus/plus.css';
 
 const messages = defineMessages({
     filterPlaceholder: {
@@ -81,6 +82,9 @@ class LibraryComponent extends React.Component {
             }
         }
     }
+    componentWillUnmount () {
+        clearTimeout(this.closeTimer);
+    }
     handleSelect (id) {
         this.handleClose();
         this.props.onItemSelected(this.getFilteredData()[id]);
@@ -112,7 +116,10 @@ class LibraryComponent extends React.Component {
         }));
     }
     handleClose () {
-        this.props.onRequestClose();
+        // plus: slide/fade out, then close
+        if (this.closeTimer) return;
+        this.setState({closing: true});
+        this.closeTimer = setTimeout(() => this.props.onRequestClose(), 150);
     }
     handleTagClick (tag) {
         if (this.state.playingItem === null) {
@@ -257,6 +264,7 @@ class LibraryComponent extends React.Component {
         return (
             <Modal
                 fullScreen
+                className={this.state.closing ? plusStyles.libraryClosing : null}
                 contentLabel={this.props.title}
                 id={this.props.id}
                 onRequestClose={this.handleClose}

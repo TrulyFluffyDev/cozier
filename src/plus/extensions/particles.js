@@ -1,8 +1,10 @@
 /**
- * "Particles & Light" extension: particle emitters (sparks, smoke, dust, magic) plus soft 2D
- * lights over an adjustable darkness. Drawn by the renderer on its own pen-layer surface, so it
- * shows on the stage, in screenshots and in the player.
+ * Particles & Light blocks. Particle types are designed in the Particles tab (or picked from the
+ * built-in presets) and played here with the same engine as the tab's preview. Drawn by the
+ * renderer on its own pen-layer surface, so they show on the stage, in screenshots and the player.
  */
+import {normalize, update, look, emit, spawn, hexToRGB} from '../particles/engine';
+import {getVersion, resolveType, typeNames, installSaveHook} from '../particles/types';
 
 const EXTENSION_ID = 'cozierParticles';
 
@@ -14,55 +16,59 @@ const ICON = `data:image/svg+xml;base64,${btoa(
     '<circle cx="12" cy="29" r="1.8" fill="#fff" opacity=".7"/></svg>'
 )}`;
 
-const hexToRGB = hex => {
-    const m = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})/i.exec(String(hex));
-    return m ? [parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255] : [1, 1, 1];
+const PROPS = {
+    'rate': 'rate',
+    'speed': 'speed',
+    'spread': 'spread',
+    'direction': 'direction',
+    'lifetime': 'life',
+    'size': 'size',
+    'end size': 'endSize',
+    'gravity': 'gravity',
+    'wind': 'wind',
+    'opacity': 'opacity'
 };
 
-const PRESETS = {
-    sparks: {rate: 40, speed: 6, spread: 60, life: 0.6, size: 4, endSize: 1, gravity: -0.25, color: '#ffd166', endColor: '#ff6b3d', glow: true},
-    smoke: {rate: 12, speed: 1.2, spread: 30, life: 2, size: 14, endSize: 40, gravity: 0.03, color: '#9aa1ad', endColor: '#5b6270', glow: false},
-    dust: {rate: 20, speed: 1.5, spread: 180, life: 0.8, size: 5, endSize: 2, gravity: 0, color: '#c8b394', endColor: '#c8b394', glow: false},
-    magic: {rate: 30, speed: 2, spread: 360, life: 1.2, size: 5, endSize: 0, gravity: 0.02, color: '#a8cdf5', endColor: '#c2569b', glow: true},
-    rain: {rate: 80, speed: 9, spread: 4, life: 1.2, size: 2, endSize: 2, gravity: -0.1, color: '#8ccaf2', endColor: '#8ccaf2', glow: false},
-    fire: {rate: 50, speed: 2.5, spread: 25, life: 0.9, size: 12, endSize: 2, gravity: 0.08, color: '#ffcf5a', endColor: '#e8452c', glow: true}
-};
-
-const createParticles = () => {
+const createParticles = vm => {
     class Particles {
         constructor (runtime) {
             this.runtime = runtime;
             this.emitters = new Map();
             this.lights = new Map();
             this.particles = [];
+            this.overrides = new Map();
+            this.cache = new Map();
+            this.cacheVersion = -1;
             this.darkness = 0;
             this.skin = null;
             this.last = 0;
+            if (vm) installSaveHook(vm);
             runtime.on('BEFORE_EXECUTE', () => this.step());
             runtime.on('PROJECT_STOP_ALL', () => this.reset());
         }
 
         getInfo () {
-            const NAME = {type: 'string', defaultValue: 'sparks'};
+            const TYPE = {type: 'string', menu: 'types', defaultValue: 'sparks'};
+            const XY = {X: {type: 'number', defaultValue: 0}, Y: {type: 'number', defaultValue: 0}};
             return {
                 id: EXTENSION_ID,
-                name: 'Particles & Light',
+                name: 'Particles',
                 color1: '#e0a43a',
                 color2: '#c99132',
                 color3: '#ad7c2a',
                 menuIconURI: ICON,
                 blockIconURI: ICON,
                 blocks: [
-                    {blockType: 'label', text: 'Particles'},
-                    {opcode: 'makeEmitter', blockType: 'command', text: 'make emitter [NAME] like [PRESET]', arguments: {NAME, PRESET: {type: 'string', menu: 'preset', defaultValue: 'sparks'}}},
-                    {opcode: 'attach', blockType: 'command', text: 'attach emitter [NAME] to me', arguments: {NAME}},
-                    {opcode: 'moveEmitter', blockType: 'command', text: 'move emitter [NAME] to x: [X] y: [Y]', arguments: {NAME, X: {type: 'number', defaultValue: 0}, Y: {type: 'number', defaultValue: 0}}},
-                    {opcode: 'setRunning', blockType: 'command', text: '[ACTION] emitter [NAME]', arguments: {ACTION: {type: 'string', menu: 'action', defaultValue: 'start'}, NAME}},
-                    {opcode: 'burst', blockType: 'command', text: 'burst [COUNT] particles from [NAME]', arguments: {COUNT: {type: 'number', defaultValue: 30}, NAME}},
-                    {opcode: 'setProp', blockType: 'command', text: 'set [PROP] of emitter [NAME] to [VALUE]', arguments: {PROP: {type: 'string', menu: 'prop', defaultValue: 'rate'}, NAME, VALUE: {type: 'number', defaultValue: 40}}},
-                    {opcode: 'setColors', blockType: 'command', text: 'set colors of emitter [NAME] from [C1] to [C2]', arguments: {NAME, C1: {type: 'color', defaultValue: '#ffd166'}, C2: {type: 'color', defaultValue: '#ff6b3d'}}},
-                    {opcode: 'setGlow', blockType: 'command', text: 'set glow of emitter [NAME] [ONOFF]', arguments: {NAME, ONOFF: {type: 'string', menu: 'onoff', defaultValue: 'on'}}},
-                    {opcode: 'deleteEmitter', blockType: 'command', text: 'delete emitter [NAME]', arguments: {NAME}},
+                    {opcode: 'startOnMe', blockType: 'command', text: 'start [TYPE] particles on me', arguments: {TYPE}},
+                    {opcode: 'startAt', blockType: 'command', text: 'start [TYPE] particles at x: [X] y: [Y]', arguments: Object.assign({TYPE}, XY)},
+                    {opcode: 'burstOnMe', blockType: 'command', text: 'burst [COUNT] [TYPE] particles on me', arguments: {COUNT: {type: 'number', defaultValue: 30}, TYPE}},
+                    {opcode: 'burstAt', blockType: 'command', text: 'burst [COUNT] [TYPE] particles at x: [X] y: [Y]', arguments: Object.assign({COUNT: {type: 'number', defaultValue: 30}, TYPE}, XY)},
+                    {opcode: 'stopType', blockType: 'command', text: 'stop [TYPE] particles', arguments: {TYPE}},
+                    {opcode: 'stopAll', blockType: 'command', text: 'stop all particles'},
+                    {opcode: 'clear', blockType: 'command', text: 'clear particles'},
+                    '---',
+                    {opcode: 'setProp', blockType: 'command', text: 'set [PROP] of [TYPE] particles to [VALUE]', arguments: {PROP: {type: 'string', menu: 'prop', defaultValue: 'rate'}, TYPE, VALUE: {type: 'number', defaultValue: 40}}},
+                    {opcode: 'setColors', blockType: 'command', text: 'set colors of [TYPE] particles from [C1] to [C2]', arguments: {TYPE, C1: {type: 'color', defaultValue: '#ffd166'}, C2: {type: 'color', defaultValue: '#ff6b3d'}}},
                     {opcode: 'count', blockType: 'reporter', text: 'particle count'},
                     '---',
                     {blockType: 'label', text: 'Light'},
@@ -72,12 +78,14 @@ const createParticles = () => {
                     {opcode: 'removeLight', blockType: 'command', text: 'remove light [NAME]', arguments: {NAME: {type: 'string', defaultValue: 'torch'}}}
                 ],
                 menus: {
-                    preset: {acceptReporters: true, items: Object.keys(PRESETS)},
-                    action: {acceptReporters: false, items: ['start', 'stop']},
-                    prop: {acceptReporters: false, items: ['rate', 'speed', 'spread', 'direction', 'life', 'size', 'end size', 'gravity', 'opacity']},
-                    onoff: {acceptReporters: false, items: ['on', 'off']}
+                    types: {acceptReporters: true, items: 'typeMenu'},
+                    prop: {acceptReporters: false, items: Object.keys(PROPS)}
                 }
             };
+        }
+
+        typeMenu () {
+            return typeNames(this.runtime);
         }
 
         ensureSkin () {
@@ -91,64 +99,83 @@ const createParticles = () => {
             return r;
         }
 
-        emitter (name, create) {
-            const key = String(name);
-            if (!this.emitters.has(key) && create) {
-                this.emitters.set(key, Object.assign(
-                    {x: 0, y: 0, direction: 90, opacity: 100, running: true, acc: 0, follow: null},
-                    PRESETS.sparks
-                ));
+        settings (type) {
+            const name = String(type);
+            if (this.cacheVersion !== getVersion()) {
+                this.cache.clear();
+                this.cacheVersion = getVersion();
             }
-            return this.emitters.get(key) || null;
-        }
-
-        makeEmitter ({NAME, PRESET}, util) {
-            const e = this.emitter(NAME, true);
-            Object.assign(e, PRESETS[PRESET] || PRESETS.sparks, {running: true});
-            if (util.target && !util.target.isStage) {
-                e.x = util.target.x;
-                e.y = util.target.y;
+            if (!this.cache.has(name)) {
+                this.cache.set(name, normalize(Object.assign({}, resolveType(this.runtime, name), this.overrides.get(name))));
             }
+            return this.cache.get(name);
         }
 
-        attach ({NAME}, util) {
-            this.emitter(NAME, true).follow = util.target.isStage ? null : util.target;
+        start (type, follow, x, y) {
+            const name = String(type);
+            const key = `${name}|${follow ? follow.id : '@'}`;
+            let e = this.emitters.get(key);
+            if (!e) {
+                e = {type: name, follow: follow, x, y, acc: 0, count: 0};
+                this.emitters.set(key, e);
+            }
+            e.x = x;
+            e.y = y;
+            e.running = true;
+            const s = this.settings(name);
+            for (let i = 0; i < s.burst; i++) this.particles.push(Object.assign(spawn(s, x, y), {owner: e}));
         }
 
-        moveEmitter ({NAME, X, Y}) {
-            const e = this.emitter(NAME, true);
-            e.follow = null;
-            e.x = Number(X) || 0;
-            e.y = Number(Y) || 0;
+        startOnMe ({TYPE}, util) {
+            const t = util.target;
+            this.start(TYPE, t.isStage ? null : t, t.isStage ? 0 : t.x, t.isStage ? 0 : t.y);
         }
 
-        setRunning ({ACTION, NAME}) {
-            this.emitter(NAME, true).running = ACTION === 'start';
+        startAt ({TYPE, X, Y}) {
+            this.start(TYPE, null, Number(X) || 0, Number(Y) || 0);
         }
 
-        burst ({COUNT, NAME}) {
-            const e = this.emitter(NAME, true);
-            const n = Math.min(500, Math.max(0, Math.round(Number(COUNT) || 0)));
-            for (let i = 0; i < n; i++) this.spawn(e);
+        burst (count, type, x, y) {
+            const s = this.settings(type);
+            const n = Math.min(1000, Math.max(0, Math.round(Number(count) || 0)));
+            for (let i = 0; i < n; i++) this.particles.push(spawn(s, x, y));
         }
 
-        setProp ({PROP, NAME, VALUE}) {
-            const e = this.emitter(NAME, true);
-            const v = Number(VALUE) || 0;
-            const key = {'end size': 'endSize'}[PROP] || PROP;
-            e[key] = key === 'rate' ? Math.min(300, Math.max(0, v)) : v;
+        burstOnMe ({COUNT, TYPE}, util) {
+            const t = util.target;
+            this.burst(COUNT, TYPE, t.isStage ? 0 : t.x, t.isStage ? 0 : t.y);
         }
 
-        setColors ({NAME, C1, C2}) {
-            Object.assign(this.emitter(NAME, true), {color: C1, endColor: C2});
+        burstAt ({COUNT, TYPE, X, Y}) {
+            this.burst(COUNT, TYPE, Number(X) || 0, Number(Y) || 0);
         }
 
-        setGlow ({NAME, ONOFF}) {
-            this.emitter(NAME, true).glow = ONOFF === 'on';
+        stopType ({TYPE}) {
+            this.emitters.forEach((e, key) => {
+                if (e.type === String(TYPE)) this.emitters.delete(key);
+            });
         }
 
-        deleteEmitter ({NAME}) {
-            this.emitters.delete(String(NAME));
+        stopAll () {
+            this.emitters.clear();
+        }
+
+        clear () {
+            this.particles = [];
+        }
+
+        setProp ({PROP, TYPE, VALUE}) {
+            const key = PROPS[PROP];
+            if (!key) return;
+            const name = String(TYPE);
+            this.overrides.set(name, Object.assign({}, this.overrides.get(name), {[key]: Number(VALUE) || 0}));
+            this.cache.delete(name);
+        }
+
+        setColors ({TYPE, C1, C2}) {
+            const name = String(TYPE);
+            this.overrides.set(name, Object.assign({}, this.overrides.get(name), {color: C1, endColor: C2}));
+            this.cache.delete(name);
         }
 
         count () {
@@ -171,33 +198,21 @@ const createParticles = () => {
         }
 
         attachLight ({NAME}, util) {
+            const follow = util.target.isStage ? null : util.target;
             const l = this.lights.get(String(NAME));
-            if (l) l.follow = util.target.isStage ? null : util.target;
-            else this.lights.set(String(NAME), {x: 0, y: 0, r: 90, color: '#ffd9a0', follow: util.target.isStage ? null : util.target});
+            if (l) l.follow = follow;
+            else this.lights.set(String(NAME), {x: 0, y: 0, r: 90, color: '#ffd9a0', follow});
         }
 
         removeLight ({NAME}) {
             this.lights.delete(String(NAME));
         }
 
-        spawn (e) {
-            if (this.particles.length > 2000) return;
-            const angle = (90 - (e.direction + ((Math.random() - 0.5) * e.spread))) * Math.PI / 180;
-            const speed = e.speed * (0.6 + (Math.random() * 0.8));
-            this.particles.push({
-                x: e.x,
-                y: e.y,
-                vx: Math.cos(angle) * speed,
-                vy: Math.sin(angle) * speed,
-                age: 0,
-                life: Math.max(0.05, e.life * (0.7 + (Math.random() * 0.6))),
-                e
-            });
-        }
-
         reset () {
             this.emitters.clear();
             this.lights.clear();
+            this.overrides.clear();
+            this.cache.clear();
             this.particles = [];
             this.darkness = 0;
             if (this.skin !== null && this.runtime.renderer) this.runtime.renderer.penClear(this.skin);
@@ -207,27 +222,34 @@ const createParticles = () => {
             const now = performance.now();
             const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0;
             this.last = now;
-            if (!this.emitters.size && !this.particles.length && !this.lights.size && !this.darkness) return;
+            if (!this.emitters.size && !this.particles.length && !this.lights.size && !this.darkness) {
+                if (this.dirty && this.skin !== null) this.runtime.renderer.penClear(this.skin);
+                this.dirty = false;
+                return;
+            }
             const r = this.ensureSkin();
             if (!r) return;
+            this.dirty = true;
             const alive = t => t && this.runtime.targets.indexOf(t) !== -1;
 
             this.emitters.forEach(e => {
-                if (e.follow) {
-                    if (alive(e.follow)) {
-                        e.x = e.follow.x;
-                        e.y = e.follow.y;
-                    } else {
-                        e.running = false;
-                    }
-                }
-                if (!e.running) return;
-                e.acc += dt * e.rate;
-                while (e.acc >= 1) {
-                    e.acc -= 1;
-                    this.spawn(e);
-                }
+                e.count = 0;
             });
+            this.particles.forEach(p => {
+                if (p.owner) p.owner.count++;
+            });
+            this.emitters.forEach((e, key) => {
+                if (e.follow) {
+                    if (!alive(e.follow)) {
+                        this.emitters.delete(key);
+                        return;
+                    }
+                    e.x = e.follow.x;
+                    e.y = e.follow.y;
+                }
+                emit(e, this.settings(e.type), e.x, e.y, dt, this.particles);
+            });
+            this.particles = update(this.particles, dt);
 
             r.penClear(this.skin);
             const w = this.runtime.stageWidth || 480;
@@ -246,23 +268,18 @@ const createParticles = () => {
                     r.penPoint(this.skin, {diameter: l.r * 2 * (i / 6), color4f: [cr, cg, cb, glowAlpha]}, l.x, l.y);
                 }
             });
-
-            const frame = dt * 30; // velocities are per frame at 30 fps, like Scratch motion
-            this.particles = this.particles.filter(p => {
-                p.age += dt;
-                if (p.age >= p.life) return false;
-                p.vy += p.e.gravity * frame;
-                p.x += p.vx * frame;
-                p.y += p.vy * frame;
-                const k = p.age / p.life;
-                const a = hexToRGB(p.e.color);
-                const b = hexToRGB(p.e.endColor);
-                const color = [a[0] + ((b[0] - a[0]) * k), a[1] + ((b[1] - a[1]) * k), a[2] + ((b[2] - a[2]) * k)];
-                const alpha = (1 - k) * (p.e.opacity / 100);
-                const size = Math.max(0.5, p.e.size + ((p.e.endSize - p.e.size) * k));
-                if (p.e.glow) r.penPoint(this.skin, {diameter: size * 3, color4f: [color[0], color[1], color[2], alpha * 0.2]}, p.x, p.y);
-                r.penPoint(this.skin, {diameter: size, color4f: [color[0], color[1], color[2], alpha]}, p.x, p.y);
-                return Math.abs(p.x) < w && Math.abs(p.y) < h;
+            this.particles.forEach(p => {
+                if (Math.abs(p.x) > w || Math.abs(p.y) > h) return;
+                const {size, rgba} = look(p);
+                if (rgba[3] <= 0) return;
+                if (p.s.glow) {
+                    r.penPoint(this.skin, {diameter: size * 3, color4f: [rgba[0], rgba[1], rgba[2], rgba[3] * 0.2]}, p.x, p.y);
+                }
+                if (p.s.shape === 'streak') {
+                    r.penLine(this.skin, {diameter: size, color4f: rgba}, p.px, p.py, p.x, p.y);
+                } else {
+                    r.penPoint(this.skin, {diameter: size, color4f: rgba}, p.x, p.y);
+                }
             });
         }
     }
