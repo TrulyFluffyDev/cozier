@@ -94,7 +94,7 @@
 
 :global(html.cozier-look) [class*="gui_blocks-wrapper_"],
 :global(html.cozier-look) [class*="gui_tabs_"] [class*="react-tabs__tab-panel--selected"] > * {
-    border-radius: 0 0.75rem 0.75rem 0.75rem;
+    border-radius: 0 1rem 1rem 1rem;
 }
 
 :global(html.cozier-look) [class*="gui_blocks-wrapper_"] {
@@ -109,7 +109,7 @@
 
 :global(html.cozier-look) [class*="gui_tab_"] {
     border: none;
-    border-radius: 0.625rem 0.625rem 0 0;
+    border-radius: 0.75rem 0.75rem 0 0;
     background: transparent;
     color: var(--cz-muted);
     margin: 0;
@@ -142,32 +142,32 @@
 
 :global(html.cozier-look) .scratchCategoryMenuItem.categorySelected {
     background: var(--cz-active) !important;
-    border-radius: 0.5rem;
+    border-radius: 0.625rem;
 }
 
 /* Right column */
 :global(html.cozier-look) [class*="stage_stage_"] {
-    border-radius: 0.75rem;
+    border-radius: 1rem;
     border-color: var(--cz-line);
 }
 
 :global(html.cozier-look) [class*="sprite-info_sprite-info_"] {
     background: var(--cz-main);
-    border-radius: 0.75rem 0.75rem 0 0;
+    border-radius: 1rem 1rem 0 0;
     border: 1px solid var(--cz-line);
     border-bottom-color: var(--cz-line);
 }
 
 :global(html.cozier-look) [class*="sprite-selector_sprite-selector_"] {
     background: var(--cz-panel);
-    border-radius: 0 0 0.75rem 0.75rem;
+    border-radius: 0 0 1rem 1rem;
     border: 1px solid var(--cz-line);
     border-top: none;
 }
 
 :global(html.cozier-look) [class*="stage-selector_stage-selector_"] {
     background: var(--cz-panel);
-    border-radius: 0.75rem;
+    border-radius: 1rem;
     border: 1px solid var(--cz-line);
 }
 
@@ -177,7 +177,7 @@
 }
 
 :global(html.cozier-look) [class*="sprite-selector-item_sprite-selector-item_"] {
-    border-radius: 0.625rem;
+    border-radius: 0.875rem;
     border-color: transparent;
     background: var(--cz-raised);
 }
@@ -196,7 +196,7 @@
 :global(html.cozier-look) [class*="sprite-info_"] input {
     background: var(--cz-raised);
     border-color: transparent;
-    border-radius: 0.5rem;
+    border-radius: 0.625rem;
     color: var(--cz-text);
 }
 
@@ -204,6 +204,17 @@
 :global(html.cozier-look) [class*="sprite-info_"] input:focus {
     border-color: var(--looks-secondary);
     box-shadow: 0 0 0 3px var(--looks-light-transparent);
+}
+
+/* Sound list column + sound editor: rounded cards */
+:global(html.cozier-look) [class*="sound-editor_waveform-container_"] {
+    border-radius: 0.875rem;
+    overflow: hidden;
+}
+
+:global(html.cozier-look) [class*="sound-editor_effect-button_"],
+:global(html.cozier-look) [class*="sound-editor_button_"] {
+    border-radius: 0.625rem;
 }
 
 /* Costume / sound list column */
@@ -220,7 +231,7 @@
 }
 
 :global(html.cozier-look) [class*="menu-bar_menu-bar-item_"][class*="menu-bar_hoverable_"] {
-    border-radius: 0.5rem;
+    border-radius: 0.625rem;
     margin: 0 0.0625rem;
 }
 
@@ -236,7 +247,7 @@
 :global(html.cozier-look) [class*="menu-bar_title-field_"] {
     background: var(--cz-raised);
     border-color: transparent;
-    border-radius: 0.5rem;
+    border-radius: 0.625rem;
     color: var(--cz-text);
 }
 
@@ -244,13 +255,13 @@
 :global(html.cozier-look) [class*="menu_menu_"] {
     background: var(--cz-raised);
     border: 1px solid var(--cz-line);
-    border-radius: 0.625rem;
-    padding: 0.25rem;
+    border-radius: 0.875rem;
+    padding: 0.3125rem;
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
 }
 
 :global(html.cozier-look) [class*="menu_menu-item_"] {
-    border-radius: 0.375rem;
+    border-radius: 0.5rem;
     color: var(--cz-text);
 }
 
@@ -261,7 +272,7 @@
 
 /* Modals */
 :global(html.cozier-look) [class*="modal_modal-content_"] {
-    border-radius: 0.875rem;
+    border-radius: 1.125rem;
     border: 1px solid var(--cz-line);
 }
 

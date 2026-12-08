@@ -9,7 +9,6 @@ import {openFontsModal} from '../reducers/modals';
 
 import {connect} from 'react-redux';
 import {Theme} from '../lib/themes/index.js';
-import ReactDOM from 'react-dom';
 // plus: loaded only when the costume editor opens (like scratch-paint itself)
 const DesignBar = React.lazy(() => import(/* webpackChunkName: "cozier-design" */ '../plus/vector/design-bar.jsx'));
 import {getState as getPlusState, subscribe as subscribePlus} from '../plus/store';
@@ -30,7 +29,8 @@ class PaintEditorWrapper extends React.Component {
         this.state = {
             fonts: this.props.vm.runtime.fontManager.getFonts(),
             revision: getPlusState().costumeRevision || 0,
-            designHost: null
+            toolHost: null,
+            canvasHost: null
         };
     }
     componentDidMount () {
@@ -51,7 +51,8 @@ class PaintEditorWrapper extends React.Component {
     }
     shouldComponentUpdate (nextProps, nextState) {
         return this.state.revision !== nextState.revision ||
-            this.state.designHost !== nextState.designHost ||
+            this.state.toolHost !== nextState.toolHost ||
+            this.state.canvasHost !== nextState.canvasHost ||
             this.props.imageId !== nextProps.imageId ||
             this.props.rtl !== nextProps.rtl ||
             this.props.name !== nextProps.name ||
@@ -81,10 +82,14 @@ class PaintEditorWrapper extends React.Component {
         this.paintMain = el;
     }
     ensureDesignHost () {
-        const top = this.paintMain && this.paintMain.querySelector('[class*="paint-editor_editor-container-top_"]');
-        if (!top) return;
+        const main = this.paintMain;
+        if (!main) return;
+        const top = main.querySelector('[class*="paint-editor_editor-container-top_"]');
+        const rail = main.querySelector('[class*="paint-editor_mode-selector_"]');
+        const canvasArea = main.querySelector('[class*="paint-editor_controls-container_"]');
+        if (!top || !rail || !canvasArea) return;
         // scratch-paint sizes its canvas only on window resize: re-measure whenever the toolbar
-        // area changes height (design bar loading in, wrapping, tool options), so it never stretches
+        // or canvas area changes size, so the canvas never stretches
         if (this.observedTop !== top && typeof ResizeObserver !== 'undefined') {
             if (this.topObserver) this.topObserver.disconnect();
             this.observedTop = top;
@@ -93,14 +98,24 @@ class PaintEditorWrapper extends React.Component {
                 this.resizeFrame = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
             });
             this.topObserver.observe(top);
-            const canvasArea = this.paintMain.querySelector('[class*="paint-editor_controls-container_"]');
-            if (canvasArea) this.topObserver.observe(canvasArea);
+            this.topObserver.observe(canvasArea);
         }
-        if (this.state.designHost && top.contains(this.state.designHost)) return;
-        const host = document.createElement('div');
-        host.dataset.plusDesignBar = 'true';
-        top.appendChild(host);
-        this.setState({designHost: host});
+        // plus: the design tools live at the end of the tool rail and over the canvas
+        const next = {};
+        const place = (key, parent, attr) => {
+            this.hosts = this.hosts || {};
+            let host = this.hosts[key];
+            if (!host || !parent.contains(host)) {
+                if (host) host.remove();
+                host = document.createElement('div');
+                host.setAttribute(attr, 'true');
+                this.hosts[key] = next[key] = host;
+            }
+            if (parent.lastElementChild !== host) parent.appendChild(host);
+        };
+        place('toolHost', rail, 'data-plus-rail');
+        place('canvasHost', canvasArea, 'data-plus-canvas');
+        if (Object.keys(next).length) this.setState(next);
     }
     handleUpdateFonts () {
         this.setState({
@@ -162,11 +177,14 @@ class PaintEditorWrapper extends React.Component {
                         height={this.props.customStageSize.height}
                     />
                 </div>
-                {this.state.designHost ? ReactDOM.createPortal(
-                    <React.Suspense fallback={<div style={{height: '1.75rem'}} />}>
-                        <DesignBar vm={vm} />
-                    </React.Suspense>,
-                    this.state.designHost
+                {this.state.toolHost && this.state.canvasHost ? (
+                    <React.Suspense fallback={null}>
+                        <DesignBar
+                            canvasHost={this.state.canvasHost}
+                            toolHost={this.state.toolHost}
+                            vm={vm}
+                        />
+                    </React.Suspense>
                 ) : null}
             </div>
         );

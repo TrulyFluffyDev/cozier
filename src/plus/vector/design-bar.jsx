@@ -5,6 +5,7 @@
 
 import PropTypes from 'prop-types';
 import React, {useEffect, useRef, useState} from 'react';
+import ReactDOM from 'react-dom';
 import {connect} from 'react-redux';
 import paper from '@turbowarp/paper';
 
@@ -16,8 +17,6 @@ import * as ops from './vector-ops';
 import * as batch from './costume-batch';
 import * as plugins from '../plugins';
 import * as packs from './asset-packs';
-import {getState as getPlusState} from '../store';
-import {toggleFocus} from '../look';
 import styles from './design-bar.css';
 
 const Icon = ({d, title}) => (
@@ -60,6 +59,17 @@ const ICONS = {
     lock: 'M4 7h8v7H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2',
     unlock: 'M4 7h8v7H4zM5.5 7V5a2.5 2.5 0 0 1 4.8-1',
     up: 'M8 13V3M4 7l4-4 4 4',
+    arrange: 'M2.5 2.5h6v6h-6zM7.5 7.5h6v6h-6z',
+    path: 'M2.5 12.5c3-9 8 1 11-9M1.5 11.5h2v2h-2zM12.5 2.5h2v2h-2z',
+    style: 'M2 3.5h12M2 8h12M2 12.5h12',
+    colors: 'M8 2a6 6 0 1 0 0 12c1 0 1.5-.8 1-1.6-.6-1 .1-2.4 1.4-2.4H12a2 2 0 0 0 2-2A6 6 0 0 0 8 2zM5 7.5h.01M7 4.5h.01M10.5 5h.01',
+    effects: 'M8 1.5l1.6 4.9L14.5 8l-4.9 1.6L8 14.5l-1.6-4.9L1.5 8l4.9-1.6z',
+    layers: 'M8 2l6 3-6 3-6-3zM2 8l6 3 6-3M2 11l6 3 6-3',
+    costumes: 'M5.5 2L2 4l1.5 3L5 6.2V14h6V6.2l1.5.8L14 4l-3.5-2a2.5 2.5 0 0 1-5 0z',
+    packs: 'M2 5l6-3 6 3v6l-6 3-6-3zM2 5l6 3 6-3M8 8v6',
+    history: 'M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v3h3M8 5v3l2 1.5',
+    export: 'M8 10V2M5 5l3-3 3 3M2.5 10v3.5h11V10',
+    plugins: 'M6 1.5v3M10 1.5v3M4 4.5h8v3a4 4 0 0 1-8 0zM8 11.5v3',
     down: 'M8 3v10M4 9l4 4 4-4'
 };
 
@@ -132,10 +142,20 @@ ToolButton.propTypes = {
     title: PropTypes.string
 };
 
-// Small dropdown that opens under its button
+// A tool-rail button whose panel opens beside it (fixed, so the scrolling rail never clips it)
 const Menu = ({label, title, children, wide}) => {
     const [open, setOpen] = useState(false);
+    const [place, setPlace] = useState(null);
     const ref = useRef(null);
+    const icon = ICONS[String(label).split(' ')[0].toLowerCase()];
+    const toggle = () => {
+        if (!open && ref.current) {
+            const r = ref.current.getBoundingClientRect();
+            const top = Math.max(8, Math.min(r.top - 6, window.innerHeight - 380));
+            setPlace({left: r.right + 10, top, maxHeight: window.innerHeight - top - 12});
+        }
+        setOpen(!open);
+    };
     useEffect(() => {
         if (!open) return;
         const onDown = e => {
@@ -150,15 +170,19 @@ const Menu = ({label, title, children, wide}) => {
             ref={ref}
         >
             <button
-                className={`${styles.tool} ${open ? styles.active : ''}`}
-                title={title}
-                onClick={() => setOpen(!open)}
+                className={`${styles.railButton} ${open ? styles.active : ''}`}
+                title={`${label}: ${title}`}
+                aria-label={label}
+                onClick={toggle}
             >
-                <span>{label}</span>
-                <span className={styles.caret}>{'▾'}</span>
+                {icon ? <Icon d={icon} /> : <span>{label}</span>}
             </button>
             {open ? (
-                <div className={`${styles.popover} ${wide ? styles.wide : ''}`}>
+                <div
+                    className={`${styles.popover} ${wide ? styles.wide : ''}`}
+                    style={place}
+                >
+                    <div className={styles.popTitle}>{label}</div>
                     {typeof children === 'function' ? children(() => setOpen(false)) : children}
                 </div>
             ) : null}
@@ -215,7 +239,7 @@ const pickFile = accept => new Promise(resolve => {
     input.click();
 });
 
-const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
+const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged, toolHost, canvasHost}) => {
     const [, setTick] = useState(0);
     const [keepRatio, setKeepRatio] = useState(true);
     const [effectColor, setEffectColor] = useState('#1b1f29');
@@ -246,8 +270,8 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
     }, [isVector]);
 
     if (!isVector) {
-        return (
-            <div className={styles.bar}>
+        return canvasHost ? ReactDOM.createPortal(
+            <div className={styles.selectionBar}>
                 <span className={styles.notice}>
                     {'Design tools work on vector costumes, which stay sharp at any size.'}
                 </span>
@@ -258,8 +282,9 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
                         if (button) button.click();
                     }}
                 ><span>{'Convert to Vector'}</span></button>
-            </div>
-        );
+            </div>,
+            canvasHost
+        ) : null;
     }
 
     const run = fn => (...args) => {
@@ -296,360 +321,365 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged}) => {
     const snaps = batch.snapshotsOf(vm, current);
 
     return (
-        <div className={styles.bar}>
-            <div className={styles.group}>
-                <Menu label="Arrange" title="Rotate, center, mirror and repeat">
-                    {close => (
-                        <React.Fragment>
-                            {[15, -15, 90, -90, 180].map(deg => (
-                                <MenuItem key={deg} disabled={none} onClick={() => run(ops.rotateBy)(deg)}>
-                                    {`Rotate ${Math.abs(deg)}°${deg > 0 ? ' right' : ' left'}`}
-                                </MenuItem>
-                            ))}
-                            <MenuItem
-                                disabled={none} hint="onto the rotation center" onClick={() => {
-                                    run(ops.centerOnRotationPoint)(); close();
-                                }}
-                            >{'Center'}</MenuItem>
-                            <div className={styles.menuLabel}>{'Symmetry'}</div>
-                            <MenuItem
-                                disabled={none} hint="left ↔ right copy" onClick={() => {
-                                    run(ops.mirror)('h'); close();
-                                }}
-                            >{'Mirror copy across'}</MenuItem>
-                            <MenuItem
-                                disabled={none} hint="top ↕ bottom copy" onClick={() => {
-                                    run(ops.mirror)('v'); close();
-                                }}
-                            >{'Mirror copy down'}</MenuItem>
-                            {[3, 4, 6, 8, 12].map(n => (
+        <React.Fragment>
+            {toolHost ? ReactDOM.createPortal(
+                <div className={styles.rail}>
+                    <Menu label="Arrange" title="Rotate, center, mirror and repeat">
+                        {close => (
+                            <React.Fragment>
+                                {[15, -15, 90, -90, 180].map(deg => (
+                                    <MenuItem key={deg} disabled={none} onClick={() => run(ops.rotateBy)(deg)}>
+                                        {`Rotate ${Math.abs(deg)}°${deg > 0 ? ' right' : ' left'}`}
+                                    </MenuItem>
+                                ))}
                                 <MenuItem
-                                    key={n} disabled={none} hint="around the rotation center" onClick={() => {
-                                        run(ops.radialRepeat)(n); close();
+                                    disabled={none} hint="onto the rotation center" onClick={() => {
+                                        run(ops.centerOnRotationPoint)(); close();
                                     }}
-                                >{`Radial repeat ×${n}`}</MenuItem>
-                            ))}
-                        </React.Fragment>
-                    )}
-                </Menu>
-                <Menu label="Path" title="Shape and path tools">
-                    {close => (
-                        <React.Fragment>
-                            <MenuItem
-                                disabled={rootCount < 2} hint="holes where shapes overlap" onClick={() => {
-                                    run(ops.combine)(); close();
-                                }}
-                            >{'Combine shapes'}</MenuItem>
-                            <MenuItem
-                                disabled={none} hint="split a combined shape" onClick={() => {
-                                    run(ops.breakApart)(); close();
-                                }}
-                            >{'Break apart'}</MenuItem>
-                            <MenuItem
-                                disabled={none} hint="fewer points, same look" onClick={() => {
-                                    run(ops.pathOp)('simplify'); close();
-                                }}
-                            >{'Simplify'}</MenuItem>
-                            <MenuItem
-                                disabled={none} hint="round off sharp corners" onClick={() => {
-                                    run(ops.pathOp)('smooth'); close();
-                                }}
-                            >{'Smooth'}</MenuItem>
-                            <MenuItem
-                                disabled={none} hint="curves to straight lines" onClick={() => {
-                                    run(ops.pathOp)('flatten'); close();
-                                }}
-                            >{'Flatten curves'}</MenuItem>
-                            <MenuItem
-                                disabled={none} hint="crisp, pixel-aligned points" onClick={() => {
-                                    run(ops.pathOp)('round'); close();
-                                }}
-                            >{'Snap points to pixels'}</MenuItem>
-                            <MenuItem
-                                disabled={none} hint="flip path direction" onClick={() => {
-                                    run(ops.pathOp)('reverse'); close();
-                                }}
-                            >{'Reverse path'}</MenuItem>
-                            <MenuItem
-                                disabled={rootCount < 2} hint="bottom shape clips the rest" onClick={() => {
-                                    run(ops.clipMask)(); close();
-                                }}
-                            >{'Clipping mask'}</MenuItem>
-                            <MenuItem
-                                disabled={none} hint="undo a clipping mask" onClick={() => {
-                                    run(ops.releaseMask)(); close();
-                                }}
-                            >{'Release mask'}</MenuItem>
-                            <div className={styles.menuNote}>{'Edit points with the Reshape tool (second tool). Gradients are in the Fill color picker.'}</div>
-                        </React.Fragment>
-                    )}
-                </Menu>
-                <Menu label="Style" title="Opacity and outline style" wide>
-                    {() => (
-                        <div className={styles.menuBody}>
-                            <label className={styles.sliderRow}>
-                                <span>{'Opacity'}</span>
-                                <input
-                                    type="range" min={0} max={100} disabled={none} defaultValue={ops.getOpacity()}
-                                    onChange={e => {
-                                        ops.setOpacity(Number(e.target.value));
-                                        if (paper.view) paper.view.update();
+                                >{'Center'}</MenuItem>
+                                <div className={styles.menuLabel}>{'Symmetry'}</div>
+                                <MenuItem
+                                    disabled={none} hint="left ↔ right copy" onClick={() => {
+                                        run(ops.mirror)('h'); close();
                                     }}
-                                    onMouseUp={() => run(() => true)()}
-                                    onKeyUp={() => run(() => true)()}
-                                />
-                            </label>
-                            <div className={styles.menuLabel}>{'Outline'}</div>
-                            <div className={styles.chips}>
-                                {['none', 'dashed', 'dotted'].map(v => (
-                                    <button key={v} className={styles.chip} disabled={none} onClick={() => run(ops.setStroke)('dash', v)}>{v === 'none' ? 'Solid' : v[0].toUpperCase() + v.slice(1)}</button>
-                                ))}
-                            </div>
-                            <div className={styles.menuLabel}>{'Line ends'}</div>
-                            <div className={styles.chips}>
-                                {['butt', 'round', 'square'].map(v => (
-                                    <button key={v} className={styles.chip} disabled={none} onClick={() => run(ops.setStroke)('cap', v)}>{v === 'butt' ? 'Flat' : v[0].toUpperCase() + v.slice(1)}</button>
-                                ))}
-                            </div>
-                            <div className={styles.menuLabel}>{'Corners'}</div>
-                            <div className={styles.chips}>
-                                {['miter', 'round', 'bevel'].map(v => (
-                                    <button key={v} className={styles.chip} disabled={none} onClick={() => run(ops.setStroke)('join', v)}>{v === 'miter' ? 'Sharp' : v[0].toUpperCase() + v.slice(1)}</button>
-                                ))}
-                            </div>
-                        </div>
-                    )}
-                </Menu>
-                <Menu label="Colors" title="Recolor the selection, or the whole costume when nothing is selected">
-                    {() => (
-                        <React.Fragment>
-                            <div className={styles.menuNote}>{count ? 'Changes the selected shapes' : 'Changes the whole costume'}</div>
-                            {RECOLORS.map(([mode, label]) => (
-                                <MenuItem key={mode} onClick={() => run(ops.recolor)(mode)}>{label}</MenuItem>
-                            ))}
-                        </React.Fragment>
-                    )}
-                </Menu>
-                <Menu label="Effects" title="Outline, shadow and glow as editable vector shapes" wide>
-                    {close => (
-                        <div className={styles.menuBody}>
-                            <div className={styles.menuNote}>{count ? 'Adds the effect behind the selection' : 'Adds the effect behind the whole costume'}</div>
-                            <label className={styles.sliderRow}>
-                                <span>{'Color'}</span>
-                                <input type="color" value={effectColor} onChange={e => setEffectColor(e.target.value)} />
-                            </label>
-                            <label className={styles.sliderRow}>
-                                <span>{`Size ${effectSize}px`}</span>
-                                <input type="range" min={1} max={16} value={effectSize} onChange={e => setEffectSize(Number(e.target.value))} />
-                            </label>
-                            <div className={styles.chips}>
-                                {['outline', 'shadow', 'glow'].map(kind => (
-                                    <button
-                                        key={kind} className={styles.chip}
-                                        onClick={() => {
-                                            run(ops.addEffect)(kind, {color: effectColor, size: effectSize}); close();
+                                >{'Mirror copy across'}</MenuItem>
+                                <MenuItem
+                                    disabled={none} hint="top ↕ bottom copy" onClick={() => {
+                                        run(ops.mirror)('v'); close();
+                                    }}
+                                >{'Mirror copy down'}</MenuItem>
+                                {[3, 4, 6, 8, 12].map(n => (
+                                    <MenuItem
+                                        key={n} disabled={none} hint="around the rotation center" onClick={() => {
+                                            run(ops.radialRepeat)(n); close();
                                         }}
-                                    >{kind[0].toUpperCase() + kind.slice(1)}</button>
+                                    >{`Radial repeat ×${n}`}</MenuItem>
                                 ))}
-                            </div>
-                            <div className={styles.menuNote}>{'Each effect is its own layer: restyle, move or delete it any time.'}</div>
-                        </div>
-                    )}
-                </Menu>
-                <Menu label="Layers" title="Every shape in this costume, top to bottom" wide>
-                    {() => <LayersList onChange={run(() => true)} />}
-                </Menu>
-                <Menu label={picked && picked.length > 1 ? `Costumes (${picked.length})` : 'Costumes'} title="Edit several costumes at once, rename them, group them by name" wide>
-                    {() => (
-                        <div className={styles.menuBody}>
-                            <div className={styles.menuLabel}>{'Edit these costumes'}</div>
-                            <div className={styles.chips}>
-                                <button className={styles.chip} onClick={() => setPicked(costumes.map((c, i) => i))}>{'All'}</button>
-                                <button className={styles.chip} onClick={() => setPicked(null)}>{'Just this one'}</button>
-                            </div>
-                            {Object.keys(tags).length ? (
+                            </React.Fragment>
+                        )}
+                    </Menu>
+                    <Menu label="Path" title="Shape and path tools">
+                        {close => (
+                            <React.Fragment>
+                                <MenuItem
+                                    disabled={rootCount < 2} hint="holes where shapes overlap" onClick={() => {
+                                        run(ops.combine)(); close();
+                                    }}
+                                >{'Combine shapes'}</MenuItem>
+                                <MenuItem
+                                    disabled={none} hint="split a combined shape" onClick={() => {
+                                        run(ops.breakApart)(); close();
+                                    }}
+                                >{'Break apart'}</MenuItem>
+                                <MenuItem
+                                    disabled={none} hint="fewer points, same look" onClick={() => {
+                                        run(ops.pathOp)('simplify'); close();
+                                    }}
+                                >{'Simplify'}</MenuItem>
+                                <MenuItem
+                                    disabled={none} hint="round off sharp corners" onClick={() => {
+                                        run(ops.pathOp)('smooth'); close();
+                                    }}
+                                >{'Smooth'}</MenuItem>
+                                <MenuItem
+                                    disabled={none} hint="curves to straight lines" onClick={() => {
+                                        run(ops.pathOp)('flatten'); close();
+                                    }}
+                                >{'Flatten curves'}</MenuItem>
+                                <MenuItem
+                                    disabled={none} hint="crisp, pixel-aligned points" onClick={() => {
+                                        run(ops.pathOp)('round'); close();
+                                    }}
+                                >{'Snap points to pixels'}</MenuItem>
+                                <MenuItem
+                                    disabled={none} hint="flip path direction" onClick={() => {
+                                        run(ops.pathOp)('reverse'); close();
+                                    }}
+                                >{'Reverse path'}</MenuItem>
+                                <MenuItem
+                                    disabled={rootCount < 2} hint="bottom shape clips the rest" onClick={() => {
+                                        run(ops.clipMask)(); close();
+                                    }}
+                                >{'Clipping mask'}</MenuItem>
+                                <MenuItem
+                                    disabled={none} hint="undo a clipping mask" onClick={() => {
+                                        run(ops.releaseMask)(); close();
+                                    }}
+                                >{'Release mask'}</MenuItem>
+                                <div className={styles.menuNote}>{'Edit points with the Reshape tool (second tool). Gradients are in the Fill color picker.'}</div>
+                            </React.Fragment>
+                        )}
+                    </Menu>
+                    <Menu label="Style" title="Opacity and outline style" wide>
+                        {() => (
+                            <div className={styles.menuBody}>
+                                <label className={styles.sliderRow}>
+                                    <span>{'Opacity'}</span>
+                                    <input
+                                        type="range" min={0} max={100} disabled={none} defaultValue={ops.getOpacity()}
+                                        onChange={e => {
+                                            ops.setOpacity(Number(e.target.value));
+                                            if (paper.view) paper.view.update();
+                                        }}
+                                        onMouseUp={() => run(() => true)()}
+                                        onKeyUp={() => run(() => true)()}
+                                    />
+                                </label>
+                                <div className={styles.menuLabel}>{'Outline'}</div>
                                 <div className={styles.chips}>
-                                    {Object.keys(tags).slice(0, 4)
-                                        .map(t => (
-                                            <button key={t} className={styles.chip} title={`Every costume named ${t}…`} onClick={() => setPicked(tags[t])}>{`${t} (${tags[t].length})`}</button>
-                                        ))}
+                                    {['none', 'dashed', 'dotted'].map(v => (
+                                        <button key={v} className={styles.chip} disabled={none} onClick={() => run(ops.setStroke)('dash', v)}>{v === 'none' ? 'Solid' : v[0].toUpperCase() + v.slice(1)}</button>
+                                    ))}
                                 </div>
-                            ) : null}
-                            <div className={styles.costumeList}>
-                                {costumes.map((c, i) => (
-                                    <label key={`${i}-${c.name}`} className={styles.costumeRow}>
-                                        <input
-                                            type="checkbox"
-                                            checked={chosen.indexOf(i) !== -1}
-                                            onChange={e => {
-                                                const set = new Set(chosen);
-                                                if (e.target.checked) set.add(i); else set.delete(i);
-                                                setPicked(Array.from(set).sort((a, b) => a - b));
+                                <div className={styles.menuLabel}>{'Line ends'}</div>
+                                <div className={styles.chips}>
+                                    {['butt', 'round', 'square'].map(v => (
+                                        <button key={v} className={styles.chip} disabled={none} onClick={() => run(ops.setStroke)('cap', v)}>{v === 'butt' ? 'Flat' : v[0].toUpperCase() + v.slice(1)}</button>
+                                    ))}
+                                </div>
+                                <div className={styles.menuLabel}>{'Corners'}</div>
+                                <div className={styles.chips}>
+                                    {['miter', 'round', 'bevel'].map(v => (
+                                        <button key={v} className={styles.chip} disabled={none} onClick={() => run(ops.setStroke)('join', v)}>{v === 'miter' ? 'Sharp' : v[0].toUpperCase() + v.slice(1)}</button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </Menu>
+                    <Menu label="Colors" title="Recolor the selection, or the whole costume when nothing is selected">
+                        {() => (
+                            <React.Fragment>
+                                <div className={styles.menuNote}>{count ? 'Changes the selected shapes' : 'Changes the whole costume'}</div>
+                                {RECOLORS.map(([mode, label]) => (
+                                    <MenuItem key={mode} onClick={() => run(ops.recolor)(mode)}>{label}</MenuItem>
+                                ))}
+                            </React.Fragment>
+                        )}
+                    </Menu>
+                    <Menu label="Effects" title="Outline, shadow and glow as editable vector shapes" wide>
+                        {close => (
+                            <div className={styles.menuBody}>
+                                <div className={styles.menuNote}>{count ? 'Adds the effect behind the selection' : 'Adds the effect behind the whole costume'}</div>
+                                <label className={styles.sliderRow}>
+                                    <span>{'Color'}</span>
+                                    <input type="color" value={effectColor} onChange={e => setEffectColor(e.target.value)} />
+                                </label>
+                                <label className={styles.sliderRow}>
+                                    <span>{`Size ${effectSize}px`}</span>
+                                    <input type="range" min={1} max={16} value={effectSize} onChange={e => setEffectSize(Number(e.target.value))} />
+                                </label>
+                                <div className={styles.chips}>
+                                    {['outline', 'shadow', 'glow'].map(kind => (
+                                        <button
+                                            key={kind} className={styles.chip}
+                                            onClick={() => {
+                                                run(ops.addEffect)(kind, {color: effectColor, size: effectSize}); close();
                                             }}
-                                        />
-                                        <span className={styles.layerName}>{c.name}</span>
-                                        {c.dataFormat === 'svg' ? null : <span className={styles.menuHint}>{'bitmap, skipped'}</span>}
-                                    </label>
-                                ))}
+                                        >{kind[0].toUpperCase() + kind.slice(1)}</button>
+                                    ))}
+                                </div>
+                                <div className={styles.menuNote}>{'Each effect is its own layer: restyle, move or delete it any time.'}</div>
                             </div>
-                            <div className={styles.menuLabel}>{`Apply to ${chosen.length} costume${chosen.length === 1 ? '' : 's'}`}</div>
-                            <div className={styles.chips}>
-                                <button className={styles.chip} onClick={() => batchRun('flipH')}>{'Flip ↔'}</button>
-                                <button className={styles.chip} onClick={() => batchRun('flipV')}>{'Flip ↕'}</button>
-                                <button className={styles.chip} onClick={() => batchRun('scale', 1.1)}>{'Bigger'}</button>
-                                <button className={styles.chip} onClick={() => batchRun('scale', 1 / 1.1)}>{'Smaller'}</button>
+                        )}
+                    </Menu>
+                    <Menu label="Layers" title="Every shape in this costume, top to bottom" wide>
+                        {() => <LayersList onChange={run(() => true)} />}
+                    </Menu>
+                    <Menu label={picked && picked.length > 1 ? `Costumes (${picked.length})` : 'Costumes'} title="Edit several costumes at once, rename them, group them by name" wide>
+                        {() => (
+                            <div className={styles.menuBody}>
+                                <div className={styles.menuLabel}>{'Edit these costumes'}</div>
+                                <div className={styles.chips}>
+                                    <button className={styles.chip} onClick={() => setPicked(costumes.map((c, i) => i))}>{'All'}</button>
+                                    <button className={styles.chip} onClick={() => setPicked(null)}>{'Just this one'}</button>
+                                </div>
+                                {Object.keys(tags).length ? (
+                                    <div className={styles.chips}>
+                                        {Object.keys(tags).slice(0, 4)
+                                            .map(t => (
+                                                <button key={t} className={styles.chip} title={`Every costume named ${t}…`} onClick={() => setPicked(tags[t])}>{`${t} (${tags[t].length})`}</button>
+                                            ))}
+                                    </div>
+                                ) : null}
+                                <div className={styles.costumeList}>
+                                    {costumes.map((c, i) => (
+                                        <label key={`${i}-${c.name}`} className={styles.costumeRow}>
+                                            <input
+                                                type="checkbox"
+                                                checked={chosen.indexOf(i) !== -1}
+                                                onChange={e => {
+                                                    const set = new Set(chosen);
+                                                    if (e.target.checked) set.add(i); else set.delete(i);
+                                                    setPicked(Array.from(set).sort((a, b) => a - b));
+                                                }}
+                                            />
+                                            <span className={styles.layerName}>{c.name}</span>
+                                            {c.dataFormat === 'svg' ? null : <span className={styles.menuHint}>{'bitmap, skipped'}</span>}
+                                        </label>
+                                    ))}
+                                </div>
+                                <div className={styles.menuLabel}>{`Apply to ${chosen.length} costume${chosen.length === 1 ? '' : 's'}`}</div>
+                                <div className={styles.chips}>
+                                    <button className={styles.chip} onClick={() => batchRun('flipH')}>{'Flip ↔'}</button>
+                                    <button className={styles.chip} onClick={() => batchRun('flipV')}>{'Flip ↕'}</button>
+                                    <button className={styles.chip} onClick={() => batchRun('scale', 1.1)}>{'Bigger'}</button>
+                                    <button className={styles.chip} onClick={() => batchRun('scale', 1 / 1.1)}>{'Smaller'}</button>
+                                </div>
+                                <div className={styles.chips}>
+                                    <button className={styles.chip} title="Move the art 1px (pivot stays)" onClick={() => batchRun('nudge', [-1, 0])}>{'←'}</button>
+                                    <button className={styles.chip} onClick={() => batchRun('nudge', [1, 0])}>{'→'}</button>
+                                    <button className={styles.chip} onClick={() => batchRun('nudge', [0, 1])}>{'↑'}</button>
+                                    <button className={styles.chip} onClick={() => batchRun('nudge', [0, -1])}>{'↓'}</button>
+                                    <button className={styles.chip} title="Put the rotation center in the middle" onClick={() => batchRun('pivotCenter')}>{'Pivot ⊕'}</button>
+                                </div>
+                                <div className={styles.chips}>
+                                    {RECOLORS.slice(0, 4).map(([mode, label]) => (
+                                        <button key={mode} className={styles.chip} onClick={() => batchRun('recolor', mode)}>{label}</button>
+                                    ))}
+                                </div>
+                                <div className={styles.menuLabel}>{'Rename in order (# = number)'}</div>
+                                <div className={styles.chips}>
+                                    <input
+                                        className={styles.textInput} value={renamePattern}
+                                        onChange={e => setRenamePattern(e.target.value)} onKeyDown={e => e.stopPropagation()}
+                                    />
+                                    <button
+                                        className={styles.chip} onClick={() => {
+                                            batch.rename(vm, chosen, renamePattern, 1); refresh();
+                                        }}
+                                    >{'Rename'}</button>
+                                </div>
+                                <div className={styles.menuNote}>{'Names like walk_01…walk_12 group into tags that animation clips can play.'}</div>
                             </div>
-                            <div className={styles.chips}>
-                                <button className={styles.chip} title="Move the art 1px (pivot stays)" onClick={() => batchRun('nudge', [-1, 0])}>{'←'}</button>
-                                <button className={styles.chip} onClick={() => batchRun('nudge', [1, 0])}>{'→'}</button>
-                                <button className={styles.chip} onClick={() => batchRun('nudge', [0, 1])}>{'↑'}</button>
-                                <button className={styles.chip} onClick={() => batchRun('nudge', [0, -1])}>{'↓'}</button>
-                                <button className={styles.chip} title="Put the rotation center in the middle" onClick={() => batchRun('pivotCenter')}>{'Pivot ⊕'}</button>
-                            </div>
-                            <div className={styles.chips}>
-                                {RECOLORS.slice(0, 4).map(([mode, label]) => (
-                                    <button key={mode} className={styles.chip} onClick={() => batchRun('recolor', mode)}>{label}</button>
-                                ))}
-                            </div>
-                            <div className={styles.menuLabel}>{'Rename in order (# = number)'}</div>
-                            <div className={styles.chips}>
-                                <input
-                                    className={styles.textInput} value={renamePattern}
-                                    onChange={e => setRenamePattern(e.target.value)} onKeyDown={e => e.stopPropagation()}
-                                />
+                        )}
+                    </Menu>
+                    <Menu label="Packs" title="Asset packs: reusable groups of costumes with tags and license info" wide>
+                        {() => <PacksPanel vm={vm} chosen={chosen} />}
+                    </Menu>
+                    <Menu label="History" title="Snapshots of this costume you can compare and restore" wide>
+                        {() => (
+                            <div className={styles.menuBody}>
                                 <button
                                     className={styles.chip} onClick={() => {
-                                        batch.rename(vm, chosen, renamePattern, 1); refresh();
+                                        ops.commit(); setTimeout(() => {
+                                            batch.snapshot(vm, current, 'Snapshot'); refresh();
+                                        }, 0);
                                     }}
-                                >{'Rename'}</button>
+                                >{'Save snapshot now'}</button>
+                                {snaps.length ? snaps.map((s, i) => (
+                                    <div key={i} className={styles.snap}>
+                                        <img className={styles.snapThumb} alt="" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(s.svg)}`} />
+                                        <span className={styles.layerName}>{`${s.label} · ${s.time.toLocaleTimeString()}`}</span>
+                                        <button className={styles.chip} onClick={() => batch.restore(vm, current, s)}>{'Restore'}</button>
+                                    </div>
+                                )) : <div className={styles.menuNote}>{'No snapshots yet. Batch edits save one automatically. Kept until you close the editor.'}</div>}
                             </div>
-                            <div className={styles.menuNote}>{'Names like walk_01…walk_12 group into tags that animation clips can play.'}</div>
-                        </div>
-                    )}
-                </Menu>
-                <Menu label="Packs" title="Asset packs: reusable groups of costumes with tags and license info" wide>
-                    {() => <PacksPanel vm={vm} chosen={chosen} />}
-                </Menu>
-                <Menu label="History" title="Snapshots of this costume you can compare and restore" wide>
-                    {() => (
-                        <div className={styles.menuBody}>
-                            <button
-                                className={styles.chip} onClick={() => {
-                                    ops.commit(); setTimeout(() => {
-                                        batch.snapshot(vm, current, 'Snapshot'); refresh();
-                                    }, 0);
-                                }}
-                            >{'Save snapshot now'}</button>
-                            {snaps.length ? snaps.map((s, i) => (
-                                <div key={i} className={styles.snap}>
-                                    <img className={styles.snapThumb} alt="" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(s.svg)}`} />
-                                    <span className={styles.layerName}>{`${s.label} · ${s.time.toLocaleTimeString()}`}</span>
-                                    <button className={styles.chip} onClick={() => batch.restore(vm, current, s)}>{'Restore'}</button>
-                                </div>
-                            )) : <div className={styles.menuNote}>{'No snapshots yet. Batch edits save one automatically. Kept until you close the editor.'}</div>}
-                        </div>
-                    )}
-                </Menu>
-                <Menu label="Export" title="Save or copy this costume">
-                    {close => (
-                        <React.Fragment>
-                            <MenuItem
-                                onClick={() => {
-                                    downloadBlob(`${costumeName()}.svg`, new Blob([costumeSVG()], {type: 'image/svg+xml'})); close();
-                                }}
-                            >{'Download SVG'}</MenuItem>
-                            <MenuItem
-                                hint="2× size" onClick={() => {
-                                    svgToPNG(costumeSVG(), 2).then(blob => downloadBlob(`${costumeName()}.png`, blob)); close();
-                                }}
-                            >{'Download PNG'}</MenuItem>
-                            <MenuItem
-                                onClick={() => {
-                                    copyText(costumeSVG()); close();
-                                }}
-                            >{'Copy SVG code'}</MenuItem>
-                        </React.Fragment>
-                    )}
-                </Menu>
-                <Menu label="Plugins" title="Tools made by you or the community">
-                    {close => (
-                        <React.Fragment>
-                            {pluginTools.map((tool, i) => (
-                                <MenuItem
-                                    key={i} hint={tool.hint} onClick={() => {
-                                        run(() => tool.run({paper, ops}))(); close();
-                                    }}
-                                >{tool.label}</MenuItem>
-                            ))}
-                            {pluginTools.length ? null : <div className={styles.menuNote}>{'No plugins yet. A plugin is a .js file that calls cozier.addDesignTool({label, run}).'}</div>}
-                            <MenuItem
-                                hint=".js file"
-                                onClick={() => {
-                                    close();
-                                    pickFile('.js,text/javascript').then(file => file && plugins.installFromFile(file))
-                                        .then(error => {
-                                        // eslint-disable-next-line no-alert
-                                            if (error) alert(`That plugin didn't load: ${error}`);
-                                        });
-                                }}
-                            >{'Add a plugin…'}</MenuItem>
-                            {plugins.installedPlugins().length ? (
+                        )}
+                    </Menu>
+                    <Menu label="Export" title="Save or copy this costume">
+                        {close => (
+                            <React.Fragment>
                                 <MenuItem
                                     onClick={() => {
-                                        plugins.removeAll(); close();
+                                        downloadBlob(`${costumeName()}.svg`, new Blob([costumeSVG()], {type: 'image/svg+xml'})); close();
                                     }}
-                                >{'Remove all plugins'}</MenuItem>
-                            ) : null}
-                        </React.Fragment>
-                    )}
-                </Menu>
-            </div>
-            {none ? null : (
-                <div className={styles.group}>
-                    <NumberField label="X" title="Horizontal position of the selection's center (from the rotation center)" disabled={none} value={geometry ? geometry.x : null} onCommit={v => run(ops.setGeometry)('x', v)} />
-                    <NumberField label="Y" title="Vertical position of the selection's center (up is positive, like Scratch)" disabled={none} value={geometry ? geometry.y : null} onCommit={v => run(ops.setGeometry)('y', v)} />
-                    <NumberField label="W" title="Width in pixels" disabled={none} value={geometry ? geometry.w : null} onCommit={v => run(ops.setGeometry)('w', v, keepRatio)} />
-                    <NumberField label="H" title="Height in pixels" disabled={none} value={geometry ? geometry.h : null} onCommit={v => run(ops.setGeometry)('h', v, keepRatio)} />
-                    <ToolButton icon="link" title={keepRatio ? 'Keep proportions: on' : 'Keep proportions: off'} active={keepRatio} onClick={() => setKeepRatio(!keepRatio)} />
-                </div>
-            )}
-            {rootCount > 1 ? (
-                <div className={styles.group}>
-                    <ToolButton icon="left" title="Align left edges" disabled={rootCount < 2} onClick={() => run(ops.align)('left')} />
-                    <ToolButton icon="hcenter" title="Align horizontal centers" disabled={rootCount < 2} onClick={() => run(ops.align)('hcenter')} />
-                    <ToolButton icon="right" title="Align right edges" disabled={rootCount < 2} onClick={() => run(ops.align)('right')} />
-                    <ToolButton icon="top" title="Align top edges" disabled={rootCount < 2} onClick={() => run(ops.align)('top')} />
-                    <ToolButton icon="vcenter" title="Align vertical centers" disabled={rootCount < 2} onClick={() => run(ops.align)('vcenter')} />
-                    <ToolButton icon="bottom" title="Align bottom edges" disabled={rootCount < 2} onClick={() => run(ops.align)('bottom')} />
-                    <ToolButton icon="distH" title="Space evenly left to right (3+ shapes)" disabled={rootCount < 3} onClick={() => run(ops.distribute)('h')} />
-                    <ToolButton icon="distV" title="Space evenly top to bottom (3+ shapes)" disabled={rootCount < 3} onClick={() => run(ops.distribute)('v')} />
-                </div>
+                                >{'Download SVG'}</MenuItem>
+                                <MenuItem
+                                    hint="2× size" onClick={() => {
+                                        svgToPNG(costumeSVG(), 2).then(blob => downloadBlob(`${costumeName()}.png`, blob)); close();
+                                    }}
+                                >{'Download PNG'}</MenuItem>
+                                <MenuItem
+                                    onClick={() => {
+                                        copyText(costumeSVG()); close();
+                                    }}
+                                >{'Copy SVG code'}</MenuItem>
+                            </React.Fragment>
+                        )}
+                    </Menu>
+                    <Menu label="Plugins" title="Tools made by you or the community">
+                        {close => (
+                            <React.Fragment>
+                                {pluginTools.map((tool, i) => (
+                                    <MenuItem
+                                        key={i} hint={tool.hint} onClick={() => {
+                                            run(() => tool.run({paper, ops}))(); close();
+                                        }}
+                                    >{tool.label}</MenuItem>
+                                ))}
+                                {pluginTools.length ? null : <div className={styles.menuNote}>{'No plugins yet. A plugin is a .js file that calls cozier.addDesignTool({label, run}).'}</div>}
+                                <MenuItem
+                                    hint=".js file"
+                                    onClick={() => {
+                                        close();
+                                        pickFile('.js,text/javascript').then(file => file && plugins.installFromFile(file))
+                                            .then(error => {
+                                                // eslint-disable-next-line no-alert
+                                                if (error) alert(`That plugin didn't load: ${error}`);
+                                            });
+                                    }}
+                                >{'Add a plugin…'}</MenuItem>
+                                {plugins.installedPlugins().length ? (
+                                    <MenuItem
+                                        onClick={() => {
+                                            plugins.removeAll(); close();
+                                        }}
+                                    >{'Remove all plugins'}</MenuItem>
+                                ) : null}
+                            </React.Fragment>
+                        )}
+                    </Menu>
+                </div>,
+                toolHost
             ) : null}
-            {ops.canBoolean() ? (
-                <div className={styles.group}>
-                    <ToolButton icon="union" title="Union: merge shapes into one" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('union')} />
-                    <ToolButton icon="subtract" title="Subtract: cut the top shapes out of the bottom one" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('subtract')} />
-                    <ToolButton icon="intersect" title="Intersect: keep only where shapes overlap" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('intersect')} />
-                    <ToolButton icon="exclude" title="Exclude: remove where shapes overlap" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('exclude')} />
-                </div>
+            {canvasHost ? ReactDOM.createPortal(
+                <React.Fragment>
+                    {none ? null : (<div className={styles.selectionBar}>
+                        {none ? null : (
+                            <div className={styles.group}>
+                                <NumberField label="X" title="Horizontal position of the selection's center (from the rotation center)" disabled={none} value={geometry ? geometry.x : null} onCommit={v => run(ops.setGeometry)('x', v)} />
+                                <NumberField label="Y" title="Vertical position of the selection's center (up is positive, like Scratch)" disabled={none} value={geometry ? geometry.y : null} onCommit={v => run(ops.setGeometry)('y', v)} />
+                                <NumberField label="W" title="Width in pixels" disabled={none} value={geometry ? geometry.w : null} onCommit={v => run(ops.setGeometry)('w', v, keepRatio)} />
+                                <NumberField label="H" title="Height in pixels" disabled={none} value={geometry ? geometry.h : null} onCommit={v => run(ops.setGeometry)('h', v, keepRatio)} />
+                                <ToolButton icon="link" title={keepRatio ? 'Keep proportions: on' : 'Keep proportions: off'} active={keepRatio} onClick={() => setKeepRatio(!keepRatio)} />
+                            </div>
+                        )}
+                        {rootCount > 1 ? (
+                            <div className={styles.group}>
+                                <ToolButton icon="left" title="Align left edges" disabled={rootCount < 2} onClick={() => run(ops.align)('left')} />
+                                <ToolButton icon="hcenter" title="Align horizontal centers" disabled={rootCount < 2} onClick={() => run(ops.align)('hcenter')} />
+                                <ToolButton icon="right" title="Align right edges" disabled={rootCount < 2} onClick={() => run(ops.align)('right')} />
+                                <ToolButton icon="top" title="Align top edges" disabled={rootCount < 2} onClick={() => run(ops.align)('top')} />
+                                <ToolButton icon="vcenter" title="Align vertical centers" disabled={rootCount < 2} onClick={() => run(ops.align)('vcenter')} />
+                                <ToolButton icon="bottom" title="Align bottom edges" disabled={rootCount < 2} onClick={() => run(ops.align)('bottom')} />
+                                <ToolButton icon="distH" title="Space evenly left to right (3+ shapes)" disabled={rootCount < 3} onClick={() => run(ops.distribute)('h')} />
+                                <ToolButton icon="distV" title="Space evenly top to bottom (3+ shapes)" disabled={rootCount < 3} onClick={() => run(ops.distribute)('v')} />
+                            </div>
+                        ) : null}
+                        {ops.canBoolean() ? (
+                            <div className={styles.group}>
+                                <ToolButton icon="union" title="Union: merge shapes into one" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('union')} />
+                                <ToolButton icon="subtract" title="Subtract: cut the top shapes out of the bottom one" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('subtract')} />
+                                <ToolButton icon="intersect" title="Intersect: keep only where shapes overlap" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('intersect')} />
+                                <ToolButton icon="exclude" title="Exclude: remove where shapes overlap" disabled={!ops.canBoolean()} onClick={() => run(ops.booleanOp)('exclude')} />
+                            </div>
+                        ) : null}
+                    </div>)}
+                    <div className={styles.end}>
+                        <span
+                            className={`${styles.perf} ${heavy ? styles.perfHeavy : ''}`}
+                            title={`${perf.paths} shapes · ${perf.points} points · ${(svgSize / 1024).toFixed(1)} KB${heavy ? ' · heavy: try Optimize' : ''}`}
+                        >
+                            {`${perf.points} pts · ${(svgSize / 1024).toFixed(0)} KB`}
+                        </span>
+                        {heavy || perf.points > 400 ? (
+                            <ToolButton label="Optimize" title="Simplify every path: same look, fewer points (undo with Ctrl+Z)" onClick={run(ops.optimize)} />
+                        ) : null}
+                    </div>
+                </React.Fragment>,
+                canvasHost
             ) : null}
-            <div className={styles.end}>
-                <span
-                    className={`${styles.perf} ${heavy ? styles.perfHeavy : ''}`}
-                    title={`${perf.paths} shapes · ${perf.points} points · ${(svgSize / 1024).toFixed(1)} KB${heavy ? ' · heavy: try Optimize' : ''}`}
-                >
-                    {`${perf.points} pts · ${(svgSize / 1024).toFixed(0)} KB`}
-                </span>
-                {heavy || perf.points > 400 ? (
-                    <ToolButton label="Optimize" title="Simplify every path: same look, fewer points (undo with Ctrl+Z)" onClick={run(ops.optimize)} />
-                ) : null}
-                <ToolButton
-                    label="Focus" title="Focus: hide the sprite list so the canvas gets the room (the stage stays as a mini view)" active={!!getPlusState().focus} onClick={() => {
-                        toggleFocus(); refresh();
-                    }}
-                />
-            </div>
-        </div>
+        </React.Fragment>
     );
 };
 
@@ -789,9 +819,11 @@ const LayersList = ({onChange}) => {
 LayersList.propTypes = {onChange: PropTypes.func};
 
 DesignBar.propTypes = {
+    canvasHost: PropTypes.instanceOf(Element),
     isVector: PropTypes.bool,
     onSelectionChanged: PropTypes.func,
     selectedItems: PropTypes.arrayOf(PropTypes.object), // eslint-disable-line react/forbid-prop-types
+    toolHost: PropTypes.instanceOf(Element),
     vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
 

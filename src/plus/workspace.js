@@ -6,6 +6,7 @@
 import {setState, registerActions, getAction} from './store';
 import {blockStackToText, workspaceToText, insertTextAsBlocks, checkText} from './blocks-text';
 import {queriesForBlock, describeQuery, findUses} from './find-uses';
+import {installTextPaste} from './paste-text';
 
 const refs = {
     ScratchBlocks: null,
@@ -110,6 +111,7 @@ const attachWorkspace = (ScratchBlocks, workspace, vm, getToolboxXML) => {
     refs.vm = vm;
     refs.getToolboxXML = getToolboxXML;
     installContextMenu(ScratchBlocks);
+    installTextPaste(refs);
     registerActions({
         cleanUpBlocks: () => workspace.cleanUp(),
         copyAllScriptsAsText: () => copyText(workspaceToText(workspace))

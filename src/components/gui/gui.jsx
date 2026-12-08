@@ -51,16 +51,19 @@ import codeIcon from '!../../lib/tw-recolor/build!./icon--code.svg';
 import costumesIcon from '!../../lib/tw-recolor/build!./icon--costumes.svg';
 import soundsIcon from '!../../lib/tw-recolor/build!./icon--sounds.svg';
 import particlesIcon from '!../../lib/tw-recolor/build!./icon--particles.svg';
-import {usePlusState, setState as setPlusState} from '../../plus/store';
+import {usePlusState} from '../../plus/store';
+import {MiniStageBar, useMiniStageAnchor} from '../../plus/components/mini-stage.jsx';
 import plusStyles from '../../plus/plus.css';
 
 // plus: the Particles tab loads when first opened
 const ParticlesTab = React.lazy(() => import(
     /* webpackChunkName: "cozier-particles" */ '../../plus/particles/particles-tab.jsx'
 ));
-const showMiniStage = () => setPlusState({miniStage: 'small'});
-const enlargeMiniStage = () => setPlusState({miniStage: 'large'});
-const minimizeMiniStage = () => setPlusState({miniStage: 'min'});
+// plus: what the mini stage floats over on the Costumes and Particles tabs
+const MINI_STAGE_ANCHORS = {
+    1: '[class*="paint-editor_canvas-container_"]',
+    3: '[class*="particles-tab_canvas_"]|[class*="particles-tab_empty-big_"]'
+};
 
 const messages = defineMessages({
     addExtension: {
@@ -174,6 +177,7 @@ const GUIComponent = props => {
         ...componentProps
     } = omit(props, 'dispatch');
     const plus = usePlusState();
+    useMiniStageAnchor(MINI_STAGE_ANCHORS[props.activeTabIndex] || null);
     if (children) {
         return <Box {...componentProps}>{children}</Box>;
     }
@@ -194,7 +198,7 @@ const GUIComponent = props => {
     );
     return (<MediaQuery minWidth={unconstrainedWidth}>{isUnconstrained => {
         const stageSize = resolveStageSize(stageSizeMode, isUnconstrained);
-        const miniStage = activeTabIndex === 1 && !isFullScreen;
+        const miniStage = !!MINI_STAGE_ANCHORS[activeTabIndex] && !isFullScreen;
         const miniMode = plus.miniStage || 'small';
 
         const alwaysEnabledModals = (
@@ -480,29 +484,10 @@ const GUIComponent = props => {
                                 }) : plusStyles.stageSlot}
                             >
                                 {miniStage ? (
-                                    <div className={plusStyles.miniBar}>
-                                        <span className={plusStyles.miniTitle}>{'Stage'}</span>
-                                        {miniMode === 'min' ? (
-                                            <button
-                                                className={plusStyles.miniButton}
-                                                title="Show the stage"
-                                                onClick={showMiniStage}
-                                            >{'▴'}</button>
-                                        ) : (
-                                            <React.Fragment>
-                                                <button
-                                                    className={plusStyles.miniButton}
-                                                    title={miniMode === 'large' ? 'Smaller' : 'Larger'}
-                                                    onClick={miniMode === 'large' ? showMiniStage : enlargeMiniStage}
-                                                >{miniMode === 'large' ? '⤡' : '⤢'}</button>
-                                                <button
-                                                    className={plusStyles.miniButton}
-                                                    title="Minimize"
-                                                    onClick={minimizeMiniStage}
-                                                >{'—'}</button>
-                                            </React.Fragment>
-                                        )}
-                                    </div>
+                                    <MiniStageBar
+                                        mode={miniMode}
+                                        vm={vm}
+                                    />
                                 ) : null}
                                 <StageWrapper
                                     isFullScreen={isFullScreen}

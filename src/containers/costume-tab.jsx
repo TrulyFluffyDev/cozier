@@ -276,7 +276,7 @@ class CostumeTab extends React.Component {
         })) : [];
         return (
             <AssetPanel
-                panelClassName={plusStyles.costumeStrip}
+                panelClassName={plusStyles.costumePanel}
                 buttons={[
                     {
                         title: intl.formatMessage(addLibraryMessage),

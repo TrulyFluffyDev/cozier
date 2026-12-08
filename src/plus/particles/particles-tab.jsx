@@ -83,6 +83,8 @@ Field.propTypes = {
 // Live preview: the same engine the blocks use, drawn with canvas 2D
 const Preview = ({settings, vm, bg}) => {
     const canvasRef = useRef(null);
+    const areaRef = useRef(null);
+    const [fit, setFit] = useState(null);
     const state = useRef({particles: [], emitter: {acc: 0, count: 0}, x: 0, y: 0, paused: false});
     const settingsRef = useRef(settings);
     settingsRef.current = settings;
@@ -96,6 +98,21 @@ const Preview = ({settings, vm, bg}) => {
         st.particles = [];
         if (settings) for (let i = 0; i < settings.burst; i++) st.particles.push(spawn(settings, st.x, st.y));
     }, [settings && settings.burst]);
+
+    // Fit the preview into its area at the stage's aspect ratio
+    useEffect(() => {
+        const area = areaRef.current;
+        if (!area || typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(() => {
+            const aw = area.clientWidth;
+            const ah = area.clientHeight;
+            if (!aw || !ah) return;
+            const w = Math.min(aw, ah * W / H);
+            setFit({width: Math.floor(w), height: Math.floor(w * H / W)});
+        });
+        observer.observe(area);
+        return () => observer.disconnect();
+    }, [W, H]);
 
     useEffect(() => {
         let frame = 0;
@@ -186,14 +203,19 @@ const Preview = ({settings, vm, bg}) => {
 
     return (
         <div className={styles.previewWrap}>
-            <canvas
-                className={styles.canvas}
-                ref={canvasRef}
-                style={{aspectRatio: `${W} / ${H}`, background}}
-                title="Drag to move the emitter"
-                onPointerDown={moveEmitter}
-                onPointerMove={moveEmitter}
-            />
+            <div
+                className={styles.stageArea}
+                ref={areaRef}
+            >
+                <canvas
+                    className={styles.canvas}
+                    ref={canvasRef}
+                    style={Object.assign({background}, fit)}
+                    title="Drag to move the emitter"
+                    onPointerDown={moveEmitter}
+                    onPointerMove={moveEmitter}
+                />
+            </div>
             <div className={styles.previewBar}>
                 <button
                     className={styles.button}

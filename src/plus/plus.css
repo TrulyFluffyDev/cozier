@@ -694,8 +694,13 @@
     border-radius: 0.1875rem;
 }
 
-/* ---------- Costume editor: host + compact layout ---------- */
-
+/* ---------- Costume editor ---------- */
+/*
+ * scratch-paint is targeted by its stable class name prefixes. Layout:
+ * costume list (left) · a soft header card (name, fill/outline, shape actions)
+ * · the canvas card with a floating tool rail (left), floating zoom bar (bottom left),
+ * floating selection bar (top) and the stage floating in the top right corner.
+ */
 .paint-host {
     display: flex;
     flex-direction: row;
@@ -709,48 +714,109 @@
     display: flex;
 }
 
-/*
- * scratch-paint is targeted by its stable class name prefixes. Layout goals:
- * - scratch-paint's two toolbar rows sit on ONE line when they fit (they wrap otherwise),
- *   with icon-only buttons (each keeps its name as a tooltip);
- * - the Cozier design bar is one slim line under it;
- * - a narrow tool column, so the canvas gets the rest of the space.
- */
-.paint-host [class*="paint-editor_editor-container_"] {
-    padding: 0.375rem 0.5rem 0.25rem;
+/* Costume list: the classic vertical column, as a rounded card */
+.costume-panel {
+    gap: 0.5rem;
+    border: 0 !important;
+    background: transparent !important;
 }
 
+.costume-panel > [class*="selector_wrapper_"] {
+    width: 6.5rem;
+    flex-shrink: 0;
+    border: 1px solid var(--ui-black-transparent);
+    border-radius: 0.875rem;
+    background: var(--ui-primary);
+    overflow: hidden;
+}
+
+.costume-panel [class*="selector_list-area_"] {
+    padding-top: 0.25rem;
+}
+
+.costume-panel [class*="selector_list-item_"] {
+    width: 5rem;
+    height: 5rem;
+    margin: 0.375rem auto;
+}
+
+.costume-panel > [class*="asset-panel_detail-area_"] {
+    min-width: 0;
+    border: 1px solid var(--ui-black-transparent) !important;
+    border-radius: 0.875rem;
+    background: var(--ui-primary);
+    overflow: hidden;
+}
+
+.paint-host [class*="paint-editor_editor-container_"] {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    box-sizing: border-box;
+}
+
+/* Header card */
 .paint-host [class*="paint-editor_editor-container-top_"] {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    column-gap: 0.5rem;
-    row-gap: 0.25rem;
-    padding-bottom: 0.25rem;
+    column-gap: 0.625rem;
+    row-gap: 0.375rem;
+    margin: 0;
+    padding: 0.375rem 0.625rem;
+    border: 1px solid var(--ui-black-transparent);
+    border-radius: 0.875rem;
+    background: var(--ui-secondary);
 }
 
 .paint-host [class*="paint-editor_editor-container-top_"] > [class*="paint-editor_row_"] {
-    margin-top: 0 !important;
     flex: 0 1 auto;
-    min-height: 1.875rem;
+    min-height: 2rem;
+    margin: 0 !important;
 }
 
-.paint-host [class*="paint-editor_editor-container-top_"] > [data-plus-design-bar] {
-    flex: 1 1 100%;
-    min-width: 0;
+.paint-host [class*="paint-editor_editor-container-top_"] > [class*="paint-editor_row_"] + [class*="paint-editor_row_"] {
+    padding-left: 0.625rem;
+    border-left: 1px solid var(--ui-black-transparent);
 }
 
-.paint-host [class*="paint-editor_mod-dashed-border_"] {
-    padding-right: 0.375rem !important;
-    border-right-color: var(--ui-black-transparent) !important;
+.paint-host [class*="_mod-dashed-border_"] {
+    margin-right: 0.25rem !important;
+    padding-right: 0.5rem !important;
+    border-right: 1px solid var(--ui-black-transparent) !important;
 }
 
 .paint-host [class*="paint-editor_mod-margin-after_"] {
-    margin-right: 0.375rem !important;
+    margin-right: 0.5rem !important;
 }
 
 .paint-host [class*="paint-editor_mod-mode-tools_"] {
-    margin-left: 0.375rem;
+    margin-left: 0.5rem;
+}
+
+.paint-host [class*="label_input-label"] {
+    margin-right: 0.375rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    opacity: 0.7;
+}
+
+.paint-host [class*="input_input-form_"] {
+    height: 1.875rem;
+    padding: 0 0.625rem;
+    border-radius: 0.625rem;
+    font-size: 0.75rem;
+}
+
+.paint-host [class*="fixed-tools_costume-input_"] {
+    width: 8rem;
+}
+
+.paint-host [class*="color-button_color-button_"] {
+    height: 1.875rem;
+    border-radius: 0.625rem;
+    overflow: hidden;
 }
 
 .paint-host [class*="labeled-icon-button_mod-edit-field_"] {
@@ -758,10 +824,11 @@
     align-items: center;
     justify-content: center;
     min-width: 0;
-    width: 1.75rem;
-    height: 1.75rem;
+    width: 1.875rem;
+    height: 1.875rem;
     padding: 0;
-    border-radius: 0.375rem;
+    border-radius: 0.625rem;
+    transition: background-color 0.12s ease;
 }
 
 .paint-host [class*="labeled-icon-button_mod-edit-field_"]:hover:not([class*="button_mod-disabled_"]) {
@@ -782,53 +849,54 @@
     height: auto;
 }
 
-.paint-host [class*="input_input-form_"] {
-    height: 1.75rem;
-    padding: 0 0.5rem;
-    font-size: 0.75rem;
-}
-
-.paint-host [class*="fixed-tools_costume-input_"] {
-    width: 7.5rem;
-}
-
-.paint-host [class*="label_input-label"] {
-    font-size: 0.6875rem;
-    margin-right: 0.375rem;
-}
-
-.paint-host [class*="color-button_color-button_"] {
-    height: 1.75rem;
-}
-
 .paint-host [class*="button-group_button-group_"] [class*="paint-editor_button-group-button_"] {
     padding: 0.25rem;
+    border-radius: 0.5rem;
 }
 
-/* Tools: a floating, scrollable bar over the left of the canvas */
+/* Canvas card */
 .paint-host [class*="paint-editor_top-align-row_"] {
     position: relative;
-    padding-top: 0.375rem;
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
 }
 
+.paint-host [class*="paint-editor_controls-container_"] {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+}
+
+.paint-host [class*="paint-editor_canvas-container_"] {
+    border: 1px solid var(--ui-black-transparent);
+    border-radius: 0.875rem;
+    overflow: hidden;
+}
+
+/* Tool rail: floating and scrollable over the left of the canvas */
 .paint-host [class*="paint-editor_mode-selector_"] {
     position: absolute;
     z-index: 5;
-    top: 0.875rem;
+    top: 0.5rem;
     left: 0.5rem;
+    display: flex;
     flex-direction: column;
     flex-wrap: nowrap;
     justify-content: flex-start;
+    gap: 0.125rem;
     width: auto;
-    max-height: calc(100% - 4.25rem);
+    max-height: calc(100% - 3.75rem);
     margin: 0;
-    padding: 0.25rem;
+    padding: 0.3125rem;
     overflow-x: hidden;
     overflow-y: auto;
     scrollbar-width: none;
-    border-radius: 0.75rem;
+    border-radius: 1rem;
     background: var(--ui-primary);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), 0 0 0 1px var(--ui-black-transparent);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2), 0 0 0 1px var(--ui-black-transparent);
 }
 
 .paint-host [class*="paint-editor_mode-selector_"]::-webkit-scrollbar {
@@ -837,17 +905,16 @@
 
 .paint-host [class*="tool-select-base_mod-tool-select_"] {
     flex-shrink: 0;
-    width: 2rem;
-    height: 2rem;
-    margin: 0 0 0.125rem;
-    padding: 0.3125rem;
-    border-radius: 0.5rem;
-    transition: background-color 0.12s ease, transform 0.12s ease;
+    width: 2.125rem;
+    height: 2.125rem;
+    margin: 0;
+    padding: 0.375rem;
+    border-radius: 0.625rem;
+    transition: background-color 0.12s ease;
 }
 
 .paint-host [class*="tool-select-base_mod-tool-select_"]:hover:not([class*="is-selected"]) {
     background: var(--looks-light-transparent);
-    transform: scale(1.06);
 }
 
 .paint-host [class*="tool-select-base_tool-select-icon_"] {
@@ -855,21 +922,22 @@
     height: 1.375rem;
 }
 
-.paint-host [class*="paint-editor_controls-container_"] {
-    position: relative;
-    margin: 0;
+.paint-host [data-plus-rail] {
+    flex-shrink: 0;
 }
 
-.paint-host [class*="paint-editor_canvas-container_"] {
-    border-radius: 0.5rem;
-    border-color: var(--ui-black-transparent);
-    overflow: hidden;
+/* Floating layer over the canvas for the selection bar and the size readout */
+.paint-host [data-plus-canvas] {
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    pointer-events: none;
 }
 
-/* The bottom toolbar (convert, zoom, onion skin…) floats at the bottom left of the canvas */
+/* Bottom bar (convert, zoom, onion skin…) floats at the bottom left */
 .paint-host [class*="paint-editor_canvas-controls_"] {
     position: absolute;
-    z-index: 5;
+    z-index: 7;
     left: 0.5rem;
     bottom: 0.5rem;
     display: flex;
@@ -877,21 +945,23 @@
     gap: 0.25rem;
     height: auto;
     margin: 0;
-    padding: 0.1875rem 0.25rem;
-    border-radius: 0.75rem;
+    padding: 0.25rem;
+    border-radius: 1rem;
     background: var(--ui-primary);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), 0 0 0 1px var(--ui-black-transparent);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2), 0 0 0 1px var(--ui-black-transparent);
 }
 
 .paint-host [class*="paint-editor_canvas-controls_"] [class*="button-group_button-group_"] {
     margin: 0;
+    border-radius: 0.625rem;
+    overflow: hidden;
 }
 
 .paint-host [class*="paint-editor_bitmap-button_"] {
-    padding: 0 0.625rem;
-    line-height: 1.75rem;
+    padding: 0 0.75rem;
+    line-height: 1.875rem;
     font-size: 0.6875rem;
-    border-radius: 0.5rem;
+    border-radius: 0.625rem;
 }
 
 .paint-host [class*="paint-editor_bitmap-button-icon_"] {
@@ -904,103 +974,57 @@
     display: none;
 }
 
-/* ---------- Costumes: a horizontal strip on top ---------- */
-.costume-strip {
-    flex-direction: column;
-    min-width: 0;
-}
-
-.costume-strip > [class*="selector_wrapper_"] {
-    flex-direction: row;
-    align-items: center;
-    flex-shrink: 0;
-    width: auto;
-    border-bottom: 1px solid var(--ui-black-transparent);
-    border-top-right-radius: 0.5rem;
-    z-index: 20;
-}
-
-.costume-strip [class*="selector_list-area_"] {
-    flex-direction: row;
-    align-items: center;
-    width: 0;
-    height: 4.5rem;
-    padding: 0 0.25rem;
-    overflow-x: auto;
-    overflow-y: hidden;
-}
-
-.costume-strip [class*="selector_list-area_"]::after {
-    width: 0.5rem;
-    height: 1px;
-}
-
-.costume-strip [class*="selector_list-item_"] {
-    flex-shrink: 0;
-    width: 4.25rem;
-    height: 3.875rem;
-    margin: 0 0.1875rem;
-}
-
-.costume-strip [class*="selector_new-buttons_"] {
-    position: relative;
-    bottom: auto;
-    flex-direction: row;
-    width: 3.75rem;
-    padding: 0;
-}
-
-.costume-strip [class*="selector_new-buttons_"]::before {
-    display: none;
-}
-
-/* the add-costume menu opens downwards from the strip */
-.costume-strip [class*="action-menu_menu-container_"] {
-    flex-direction: column;
-}
-
-.costume-strip [class*="action-menu_more-buttons-outer_"] {
-    top: 1.375rem;
-    bottom: auto;
-    left: 50%;
-    margin: 0 0 0 -1.125rem;
-    padding: 1.375rem 0 0;
-    border-radius: 0 0 2.25rem 2.25rem;
-}
-
-.costume-strip > [class*="asset-panel_detail-area_"] {
-    min-height: 0;
-    border-left: 0;
-    border-right: 0;
-}
-
-/* ---------- Mini stage (costume editor) ---------- */
+/* ---------- Costumes & Particles: no sprite column, the stage floats top right ---------- */
 .stage-slot {
     display: contents;
 }
 
-.mini-column {
-    position: relative;
+.mini-column.mini-column {
+    flex: 0 0 0 !important;
+    width: 0 !important;
+    min-width: 0 !important;
+    margin: 0 0 0 -0.375rem !important;
+    padding: 0 !important;
+    overflow: visible;
+}
+
+.mini-column [class*="gui_target-wrapper_"] {
+    display: none !important;
 }
 
 .mini-stage {
-    position: absolute;
+    position: fixed;
     z-index: 30;
-    right: calc(100% + 0.75rem);
-    bottom: 0.75rem;
+    top: calc(var(--cozier-anchor-top, 9rem) + 0.5rem);
+    right: calc(var(--cozier-anchor-right, 1rem) + 0.5rem);
     display: flex;
     flex-direction: column;
-    gap: 0.125rem;
-    padding: 0.25rem 0.375rem 0.375rem;
-    border-radius: 0.75rem;
+    padding: 0.3125rem;
+    border-radius: 1rem;
     background: var(--ui-primary);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28), 0 0 0 1px var(--ui-black-transparent);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25), 0 0 0 1px var(--ui-black-transparent);
+    opacity: 0.94;
+    transition: opacity 0.15s ease, box-shadow 0.15s ease;
     animation: cozier-rise-in 0.2s cubic-bezier(0.2, 0.7, 0.3, 1);
 }
 
-.mini-stage [class*="stage-header_stage-size-toggle-group_"],
-.mini-stage [class*="stage-header_stage-size-row_"] > :last-child > :not(:last-child) {
+.mini-stage:hover {
+    opacity: 1;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.32), 0 0 0 1px var(--looks-light-transparent);
+}
+
+.mini-stage [class*="stage-wrapper_stage-menu-wrapper_"],
+.mini-stage [class*="stage-header_stage-header-wrapper_"] {
     display: none;
+}
+
+.mini-stage [class*="stage-wrapper_stage-canvas-wrapper_"] {
+    padding-top: 0 !important;
+}
+
+.mini-stage [class*="stage_stage_"] {
+    border-radius: 0.75rem;
+    overflow: hidden;
 }
 
 .mini-stage-min [class*="stage-wrapper_stage-wrapper_"] {
@@ -1010,47 +1034,44 @@
 .mini-bar {
     display: flex;
     align-items: center;
-    gap: 0.25rem;
-    padding: 0 0.125rem;
+    gap: 0.125rem;
+    padding: 0 0.125rem 0.3125rem;
     font-size: 0.6875rem;
     font-weight: bold;
 }
 
+.mini-stage-min .mini-bar {
+    padding-bottom: 0;
+}
+
 .mini-title {
     flex: 1;
+    padding: 0 0.375rem;
     opacity: 0.75;
 }
 
-.mini-stage-min .mini-title {
-    padding-right: 0.5rem;
-}
-
 .mini-button {
-    width: 1.5rem;
-    height: 1.375rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.625rem;
+    padding: 0;
     border: 0;
-    border-radius: 0.375rem;
+    border-radius: 0.5rem;
     background: none;
     color: inherit;
     font: inherit;
     cursor: pointer;
 }
 
+.mini-button img {
+    width: 1.125rem;
+    height: 1.125rem;
+}
+
 .mini-button:hover {
     background: var(--looks-light-transparent);
-}
-
-/* Focus mode in the costume editor: drop the sprite list, keep the mini stage */
-:global(html.cozier-focus-code) .mini-column.mini-column {
-    display: flex !important;
-    width: 0 !important;
-    min-width: 0 !important;
-    margin: 0 !important;
-    padding: 0 !important;
-}
-
-:global(html.cozier-focus-code) .mini-column [class*="gui_target-wrapper_"] {
-    display: none;
 }
 
 /* ---------- Motion: smooth slide + fade ---------- */
