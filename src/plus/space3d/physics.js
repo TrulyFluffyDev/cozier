@@ -24,9 +24,11 @@ let running = false;
 const rad = d => d * Math.PI / 180;
 
 const half = o => {
-    const hx = Math.abs(o.sx) / 2;
-    const hy = o.shape === 'plane' ? 1 : Math.abs(o.sy) / 2;
-    const hz = Math.abs(o.sz) / 2;
+    // A model's box is its measured size; a plain shape is one cube (100) per 100%
+    const base = o.model && o.model.parts && o.model.parts.length && o.model.size ? o.model.size : null;
+    const hx = Math.abs(o.sx) / 2 * (base ? base[0] / 100 : 1);
+    const hy = !base && o.shape === 'plane' ? 1 : Math.abs(o.sy) / 2 * (base ? base[1] / 100 : 1);
+    const hz = Math.abs(o.sz) / 2 * (base ? base[2] / 100 : 1);
     const a = rad(o.yaw);
     const c = Math.abs(Math.cos(a));
     const s = Math.abs(Math.sin(a));
@@ -56,7 +58,7 @@ const AXES = ['x', 'y', 'z'];
  */
 const topAt = (o, x, z) => {
     const b = bounds(o);
-    if (o.shape !== 'wedge') return b.max[1];
+    if (o.shape !== 'wedge' || (o.model && o.model.parts && o.model.parts.length)) return b.max[1];
     const a = rad(o.yaw);
     // local z along the ramp (front = -z)
     const lz = (-(x - o.x) * Math.sin(a)) + ((z - o.z) * Math.cos(a));

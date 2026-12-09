@@ -13,12 +13,78 @@ import React, {useEffect, useRef, useState} from 'react';
 import {connect} from 'react-redux';
 
 import Icon from './icons.jsx';
+import {NumberField, Row, Slider, Toggle, Select, Section} from './fields.jsx';
 import EditorView from './editor-view';
 import {start as startRenderer} from './render';
+import Tour, {shouldShowTour} from './tour.jsx';
+import Splitters from './splitters.jsx';
+import ModelView from './model-view.jsx';
+import {importModelFile} from './model';
+import downloadBlob from '../../lib/download-blob';
 import {
     BODIES, CAMERA_MODES, MATERIALS, PREFABS, SHAPES, addHudSprite, addObject, addPrefab, clearLog, getLog,
-    getSpace, getVersion, getWorld, isPlaying, makeObject, setSpace, subscribe, touch, updateObject, updateWorld
+    getSpace, getVersion, getWorld, isPlaying, makeObject, print, setSpace, subscribe, touch, updateObject,
+    updateWorld
 } from './state';
+
+/* ---------- Object files ---------- */
+
+/** Save one object (scripts, sounds and its 3D data) as a .sprite3 file. */
+const exportObject = (vm, target) => vm.exportSprite(target.id)
+    .then(blob => downloadBlob(`${target.sprite.name}.sprite3`, blob));
+
+/**
+ * Bring in a file: a .sprite3 (an object or a HUD sprite) or a 3D model (.glb, .gltf, .obj) as a new object.
+ * @param {VirtualMachine} vm the VM
+ * @param {File} file the file
+ * @return {Promise} done
+ */
+const importFile = async (vm, file) => {
+    const ext = file.name.split('.').pop()
+        .toLowerCase();
+    try {
+        if (ext === 'sprite3' || ext === 'sprite2') {
+            await vm.addSprite(await file.arrayBuffer());
+            print(`Imported ${file.name}`);
+            return;
+        }
+        const part = await importModelFile(file);
+        const target = await addObject(vm, part.name, {y: 50});
+        target.cozier3d.model = {rev: 1, parts: [part], size: [100, 100, 100], center: [0, 0, 0]};
+        touch();
+        print(`Imported ${file.name}. Open Model to change it.`);
+    } catch (e) {
+        print(`Couldn't import ${file.name}: ${e.message || e}`);
+    }
+};
+
+const ImportButton = ({vm}) => {
+    const ref = useRef(null);
+    return (
+        <React.Fragment>
+            <button
+                className={styles.headButton}
+                title="Import an object (.sprite3) or a 3D model (.glb, .gltf, .obj)"
+                onClick={() => ref.current.click()}
+            >{'Import'}</button>
+            <input
+                ref={ref}
+                type="file"
+                accept=".sprite3,.sprite2,.glb,.gltf,.obj"
+                multiple
+                hidden
+                onChange={e => {
+                    Array.from(e.target.files).forEach(file => importFile(vm, file));
+                    e.target.value = '';
+                }}
+            />
+        </React.Fragment>
+    );
+};
+
+ImportButton.propTypes = {
+    vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
+};
 import {setState, usePlusState} from '../store';
 import {activateTab} from '../../reducers/editor-tab';
 import {openSpriteLibrary} from '../../reducers/modals';
@@ -34,6 +100,7 @@ const useStore = () => {
 const useTick = ms => {
     const [, set] = useState(0);
     useEffect(() => {
+        if (!ms) return;
         const id = setInterval(() => set(n => n + 1), ms);
         return () => clearInterval(id);
     }, [ms]);
@@ -56,6 +123,7 @@ const PREFAB_ICONS = {player: 'person', coin: 'coin', wall: 'wall', platform: 'p
 
 const VIEWS = [
     {id: 'scene', label: 'Scene', icon: 'box'},
+    {id: 'game', label: 'Game', icon: 'play'},
     {id: 0, label: 'Code', icon: 'code'},
     {id: 1, label: 'Looks', icon: 'sprite'},
     {id: 2, label: 'Sounds', icon: 'sound'},
@@ -63,167 +131,6 @@ const VIEWS = [
 ];
 
 const round = v => Math.round(v * 100) / 100;
-
-/* ---------- Fields ---------- */
-
-/** Number field: type a value, or drag the label sideways to scrub. */
-const NumberField = ({label, value, step = 1, onChange, axis, suffix}) => {
-    const [text, setText] = useState(null);
-    const scrub = e => {
-        e.preventDefault();
-        const startX = e.clientX;
-        const start = Number(value) || 0;
-        const move = ev => {
-            const fine = ev.shiftKey ? 0.1 : 1;
-            onChange(round(start + (Math.round((ev.clientX - startX) / 2) * step * fine)));
-        };
-        const up = () => {
-            window.removeEventListener('pointermove', move);
-            window.removeEventListener('pointerup', up);
-        };
-        window.addEventListener('pointermove', move);
-        window.addEventListener('pointerup', up);
-    };
-    const commit = () => {
-        if (text === null) return;
-        const n = Number(text);
-        if (Number.isFinite(n)) onChange(n);
-        setText(null);
-    };
-    return (
-        <label className={classNames(styles.num, axis && styles[`axis${axis.toUpperCase()}`])}>
-            <span
-                className={styles.numLabel}
-                title="Drag to change (Shift for small steps)"
-                onPointerDown={scrub}
-            >{label}</span>
-            <input
-                value={text === null ? round(value) : text}
-                onBlur={commit}
-                onChange={e => setText(e.target.value)}
-                onKeyDown={e => {
-                    if (e.key === 'Enter') e.target.blur();
-                    if (e.key === 'Escape') {
-                        setText(null);
-                        e.target.blur();
-                    }
-                }}
-            />
-            {suffix ? <span className={styles.numSuffix}>{suffix}</span> : null}
-        </label>
-    );
-};
-
-NumberField.propTypes = {
-    axis: PropTypes.string,
-    label: PropTypes.string,
-    onChange: PropTypes.func.isRequired,
-    step: PropTypes.number,
-    suffix: PropTypes.string,
-    value: PropTypes.number
-};
-
-const Row = ({label, children, hint}) => (
-    <div className={styles.row}>
-        <div className={styles.rowLabel}>{label}</div>
-        <div className={styles.rowBody}>{children}</div>
-        {hint ? <div className={styles.rowHint}>{hint}</div> : null}
-    </div>
-);
-
-Row.propTypes = {
-    children: PropTypes.node,
-    hint: PropTypes.string,
-    label: PropTypes.string
-};
-
-const Slider = ({value, min, max, step = 1, onChange, format}) => (
-    <div className={styles.slider}>
-        <input
-            type="range"
-            min={min}
-            max={max}
-            step={step}
-            value={value}
-            onChange={e => onChange(Number(e.target.value))}
-        />
-        <span>{format ? format(value) : value}</span>
-    </div>
-);
-
-Slider.propTypes = {
-    format: PropTypes.func,
-    max: PropTypes.number,
-    min: PropTypes.number,
-    onChange: PropTypes.func,
-    step: PropTypes.number,
-    value: PropTypes.number
-};
-
-const Toggle = ({value, onChange, label}) => (
-    <button
-        className={classNames(styles.toggle, {[styles.toggleOn]: value})}
-        role="switch"
-        aria-checked={value}
-        onClick={() => onChange(!value)}
-    >
-        <i />
-        {label ? <span>{label}</span> : null}
-    </button>
-);
-
-Toggle.propTypes = {
-    label: PropTypes.string,
-    onChange: PropTypes.func,
-    value: PropTypes.bool
-};
-
-const Select = ({value, options, onChange}) => (
-    <select
-        className={styles.select}
-        value={value}
-        onChange={e => onChange(e.target.value)}
-    >
-        {options.map(([v, text]) => (
-            <option
-                key={v}
-                value={v}
-            >{text}</option>
-        ))}
-    </select>
-);
-
-Select.propTypes = {
-    onChange: PropTypes.func,
-    options: PropTypes.arrayOf(PropTypes.array),
-    value: PropTypes.string
-};
-
-const Section = ({title, children, defaultOpen = true}) => {
-    const [open, setOpen] = useState(defaultOpen);
-    return (
-        <section className={styles.section}>
-            <button
-                className={styles.sectionHead}
-                onClick={() => setOpen(!open)}
-            >
-                <Icon
-                    name="chevron"
-                    size={12}
-                    className={classNames(styles.chev, {[styles.chevOpen]: open})}
-                />
-                {title}
-            </button>
-            {open ? <div className={styles.sectionBody}>{children}</div> : null}
-        </section>
-    );
-};
-
-Section.propTypes = {
-    children: PropTypes.node,
-    defaultOpen: PropTypes.bool,
-    title: PropTypes.string
-};
 
 /* ---------- Scene tree ---------- */
 
@@ -356,7 +263,10 @@ const SceneDock = ({vm, focus, onOpenCode, onOpenLibrary, viewRef}) => {
     };
     return (
         <div className={styles.left}>
-            <div className={classNames(styles.dock, styles.treeDock)}>
+            <div
+                className={classNames(styles.dock, styles.treeDock)}
+                data-tour="tree"
+            >
                 <div className={styles.dockHead}>
                     <span className={styles.dockTitle}>{'Scene'}</span>
                     <input
@@ -365,6 +275,7 @@ const SceneDock = ({vm, focus, onOpenCode, onOpenLibrary, viewRef}) => {
                         value={filter}
                         onChange={e => setFilter(e.target.value)}
                     />
+                    <ImportButton vm={vm} />
                 </div>
                 <div className={styles.tree}>
                     {stage ? (
@@ -402,7 +313,10 @@ const SceneDock = ({vm, focus, onOpenCode, onOpenLibrary, viewRef}) => {
                     {!hud.length ? <div className={styles.empty}>{'2D sprites draw on top of the game.'}</div> : null}
                 </div>
             </div>
-            <div className={classNames(styles.dock, styles.addDock)}>
+            <div
+                className={classNames(styles.dock, styles.addDock)}
+                data-tour="add"
+            >
                 <div className={styles.dockHead}>
                     <span className={styles.dockTitle}>{'Add'}</span>
                     <span className={styles.dockHint}>{'click or drag in'}</span>
@@ -480,7 +394,7 @@ SceneDock.propTypes = {
 
 /* ---------- Inspector ---------- */
 
-const ObjectInspector = ({vm, target, onOpenCode, onOpenLooks}) => {
+const ObjectInspector = ({vm, target, onOpenCode, onOpenLooks, onOpenModel}) => {
     const o = target.cozier3d;
     const [linked, setLinked] = useState(false);
     const set = patch => updateObject(target, patch);
@@ -620,8 +534,17 @@ const ObjectInspector = ({vm, target, onOpenCode, onOpenLooks}) => {
                 ><Icon name="code" />{hasScripts(target) ? 'Edit code' : 'Add code'}</button>
                 <button
                     className={styles.button}
+                    onClick={onOpenModel}
+                ><Icon name={o.shape} />{'Edit model'}</button>
+                <button
+                    className={styles.button}
                     onClick={() => vm.duplicateSprite(target.id)}
                 ><Icon name="copy" />{'Duplicate'}</button>
+                <button
+                    className={styles.button}
+                    title="Save this object with its code, sounds and model as a .sprite3 file"
+                    onClick={() => exportObject(vm, target)}
+                >{'Export'}</button>
                 <button
                     className={classNames(styles.button, styles.quiet)}
                     title="Use it as a 2D HUD sprite instead"
@@ -638,6 +561,7 @@ const ObjectInspector = ({vm, target, onOpenCode, onOpenLooks}) => {
 ObjectInspector.propTypes = {
     onOpenCode: PropTypes.func,
     onOpenLooks: PropTypes.func,
+    onOpenModel: PropTypes.func,
     target: PropTypes.object.isRequired, // eslint-disable-line react/forbid-prop-types
     vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
@@ -648,10 +572,73 @@ const clock = v => {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 };
 
-const WorldInspector = () => {
+const SCREENS = [
+    {label: '4:3', width: 480, height: 360},
+    {label: '16:9', width: 640, height: 360},
+    {label: 'Wide HD', width: 960, height: 540},
+    {label: 'Phone', width: 360, height: 640}
+];
+
+const clampScreen = v => Math.max(100, Math.min(2000, Math.round(v) || 0));
+
+const ScreenSize = ({vm}) => {
+    const [, set] = useState(0);
+    useEffect(() => {
+        const update = () => set(n => n + 1);
+        vm.on('STAGE_SIZE_CHANGED', update);
+        return () => vm.off('STAGE_SIZE_CHANGED', update);
+    }, []);
+    const width = vm.runtime.stageWidth;
+    const height = vm.runtime.stageHeight;
+    const resize = (w, h) => {
+        vm.setStageSize(clampScreen(w), clampScreen(h));
+        if (vm.storeProjectOptions) vm.storeProjectOptions();
+    };
+    return (
+        <Section title="Game screen">
+            <Row label="Size">
+                <NumberField
+                    label="W"
+                    value={width}
+                    step={10}
+                    onChange={v => resize(v, height)}
+                />
+                <NumberField
+                    label="H"
+                    value={height}
+                    step={10}
+                    onChange={v => resize(width, v)}
+                />
+            </Row>
+            <Row
+                label="Presets"
+                hint="The size of your game's screen. 2D HUD sprites use the same size."
+            >
+                <div className={styles.chips}>
+                    {SCREENS.map(p => (
+                        <button
+                            key={p.label}
+                            className={classNames(styles.chip, {
+                                [styles.chipOn]: p.width === width && p.height === height
+                            })}
+                            onClick={() => resize(p.width, p.height)}
+                        >{p.label}</button>
+                    ))}
+                </div>
+            </Row>
+        </Section>
+    );
+};
+
+ScreenSize.propTypes = {
+    vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
+};
+
+const WorldInspector = ({vm}) => {
     const w = getWorld();
     return (
         <React.Fragment>
+            <ScreenSize vm={vm} />
             <Section title="Sky">
                 <Row label="Sky">
                     <input
@@ -759,6 +746,10 @@ const WorldInspector = () => {
             </Section>
         </React.Fragment>
     );
+};
+
+WorldInspector.propTypes = {
+    vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
 
 const CameraInspector = ({vm, viewRef}) => {
@@ -943,8 +934,8 @@ HudInspector.propTypes = {
     target: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
 
-const Inspector = ({vm, focus, viewRef, onOpenCode, onOpenLooks}) => {
-    useTick(isPlaying() ? 120 : 400);
+const Inspector = ({vm, focus, viewRef, onOpenCode, onOpenLooks, onOpenModel}) => {
+    useTick(isPlaying() ? 150 : 1000);
     const t = vm.editingTarget;
     let icon = 'world';
     let title = 'World';
@@ -957,7 +948,7 @@ const Inspector = ({vm, focus, viewRef, onOpenCode, onOpenLooks}) => {
             viewRef={viewRef}
         />);
     } else if (!t || t.isStage) {
-        body = <WorldInspector />;
+        body = <WorldInspector vm={vm} />;
     } else if (t.cozier3d) {
         icon = t.cozier3d.shape;
         title = t.sprite.name;
@@ -967,6 +958,7 @@ const Inspector = ({vm, focus, viewRef, onOpenCode, onOpenLooks}) => {
             vm={vm}
             onOpenCode={onOpenCode}
             onOpenLooks={onOpenLooks}
+            onOpenModel={onOpenModel}
         />);
     } else {
         icon = 'sprite';
@@ -977,7 +969,10 @@ const Inspector = ({vm, focus, viewRef, onOpenCode, onOpenLooks}) => {
         />);
     }
     return (
-        <div className={classNames(styles.dock, styles.right)}>
+        <div
+            className={classNames(styles.dock, styles.right)}
+            data-tour="inspector"
+        >
             <div className={styles.dockHead}>
                 <span className={styles.dockTitle}>{'Inspector'}</span>
             </div>
@@ -1009,6 +1004,7 @@ const Inspector = ({vm, focus, viewRef, onOpenCode, onOpenLooks}) => {
 
 Inspector.propTypes = {
     focus: PropTypes.string,
+    onOpenModel: PropTypes.func,
     onOpenCode: PropTypes.func,
     onOpenLooks: PropTypes.func,
     viewRef: PropTypes.object, // eslint-disable-line react/forbid-prop-types
@@ -1159,12 +1155,6 @@ const SceneView = ({vm, visible, viewRef}) => {
                     ) : null}
                 </div>
             </div>
-            {isPlaying() ? (
-                <div className={styles.playNote}>
-                    <i />
-                    {'Playing. Changes you make now reset when you stop.'}
-                </div>
-            ) : null}
             <div className={styles.hint}>
                 {'Drag to orbit · right-drag to pan · scroll to zoom · double-click to focus'}
             </div>
@@ -1180,7 +1170,7 @@ SceneView.propTypes = {
 
 /* ---------- Top bar and Output ---------- */
 
-const CenterBar = ({vm, view, onView, targetIsStage, onFullScreen}) => {
+const CenterBar = ({vm, view, onView, targetIsStage, isObject, onFullScreen}) => {
     const [running, setRunning] = useState(false);
     useEffect(() => {
         const on = () => setRunning(true);
@@ -1195,19 +1185,32 @@ const CenterBar = ({vm, view, onView, targetIsStage, onFullScreen}) => {
     const playing = running || isPlaying();
     return (
         <div className={styles.head}>
-            <div className={styles.views}>
-                {VIEWS.map(v => (
-                    <button
-                        key={v.id}
-                        className={classNames(styles.viewTab, {[styles.viewOn]: view === v.id})}
-                        onClick={() => onView(v.id)}
-                    >
-                        <Icon name={v.icon} />
-                        {v.id === 1 && targetIsStage ? 'Backdrops' : v.label}
-                    </button>
-                ))}
+            <div
+                className={styles.views}
+                data-tour="views"
+            >
+                {VIEWS.map(v => {
+                    // A 3D object's looks are its model
+                    const id = v.id === 1 && isObject ? 'model' : v.id;
+                    let label = v.label;
+                    if (v.id === 1 && targetIsStage) label = 'Backdrops';
+                    if (id === 'model') label = 'Model';
+                    return (
+                        <button
+                            key={v.id}
+                            className={classNames(styles.viewTab, {[styles.viewOn]: view === id})}
+                            onClick={() => onView(id)}
+                        >
+                            <Icon name={id === 'model' ? 'box' : v.icon} />
+                            {label}
+                        </button>
+                    );
+                })}
             </div>
-            <div className={styles.runBar}>
+            <div
+                className={styles.runBar}
+                data-tour="run"
+            >
                 <button
                     className={classNames(styles.run, {[styles.runOn]: playing})}
                     title="Play (green flag)"
@@ -1223,12 +1226,18 @@ const CenterBar = ({vm, view, onView, targetIsStage, onFullScreen}) => {
                     title="Play full screen"
                     onClick={onFullScreen}
                 ><Icon name="full" /></button>
+                <button
+                    className={classNames(styles.run, styles.helpButton)}
+                    title="Show the tour"
+                    onClick={() => setState({engineTour: 0})}
+                >{'?'}</button>
             </div>
         </div>
     );
 };
 
 CenterBar.propTypes = {
+    isObject: PropTypes.bool,
     onFullScreen: PropTypes.func,
     onView: PropTypes.func,
     targetIsStage: PropTypes.bool,
@@ -1263,7 +1272,10 @@ const Output = ({vm}) => {
     }, [lines.length, open]);
     const objects = vm.runtime.targets.filter(t => t.cozier3d).length;
     return (
-        <div className={classNames(styles.dock, styles.bottom, {[styles.bottomOpen]: open})}>
+        <div
+            className={classNames(styles.dock, styles.bottom, {[styles.bottomOpen]: open})}
+            data-engine-output
+        >
             <div className={styles.dockHead}>
                 <button
                     className={styles.outTab}
@@ -1314,14 +1326,72 @@ Output.propTypes = {
     vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
 
+/* ---------- Game screen: the stage, scaled to fit the main area ---------- */
+
+const useGameScreen = vm => {
+    useEffect(() => {
+        const root = document.documentElement;
+        let last = '';
+        const fit = () => {
+            const main = document.querySelector('[data-engine-main]');
+            const stage = document.querySelector('[data-game-slot] [class*="stage_stage_"]');
+            if (!main || !stage || !stage.offsetWidth) return;
+            const r = main.getBoundingClientRect();
+            const pad = 12;
+            const scale = Math.max(0.1, Math.min((r.width - (pad * 2)) / stage.offsetWidth,
+                (r.height - (pad * 2)) / stage.offsetHeight));
+            const editor = document.querySelector('[class*="gui_editor-wrapper_"]');
+            const er = editor ? editor.getBoundingClientRect() : r;
+            const key = [r.left, r.top, r.width, r.height, scale, er.top, er.height]
+                .map(v => Math.round(v * 1000)).join('|');
+            if (key === last) return;
+            last = key;
+            root.style.setProperty('--cozier-game-left', `${r.left}px`);
+            root.style.setProperty('--cozier-game-top', `${r.top}px`);
+            root.style.setProperty('--cozier-game-width', `${r.width}px`);
+            root.style.setProperty('--cozier-game-height', `${r.height}px`);
+            root.style.setProperty('--cozier-game-scale', scale.toFixed(4));
+            root.style.setProperty('--cozier-editor-top', `${er.top}px`);
+            root.style.setProperty('--cozier-editor-height', `${er.height}px`);
+            // The stage reads its on-screen size for the mouse and for sharp drawing
+            requestAnimationFrame(() => {
+                window.dispatchEvent(new Event('resize'));
+                const c = vm.renderer && vm.renderer.canvas;
+                if (c) {
+                    const cr = c.getBoundingClientRect();
+                    if (cr.width) vm.renderer.resize(cr.width, cr.height);
+                }
+            });
+        };
+        fit();
+        const main = document.querySelector('[data-engine-main]');
+        const observer = new ResizeObserver(fit);
+        if (main) observer.observe(main);
+        const timer = setInterval(fit, 500);
+        vm.on('STAGE_SIZE_CHANGED', fit);
+        return () => {
+            observer.disconnect();
+            clearInterval(timer);
+            vm.off('STAGE_SIZE_CHANGED', fit);
+        };
+    }, []);
+};
+
 /* ---------- Engine ---------- */
 
 const Engine = ({vm, activeTabIndex, targetIsStage, onActivateTab, onOpenLibrary, onFullScreen}) => {
     useStore();
     const plus = usePlusState();
     const viewRef = useRef(null);
-    const view = plus.engineView === undefined ? 'scene' : plus.engineView;
-    const shownView = view === 'scene' ? 'scene' : activeTabIndex;
+    const editing = vm.editingTarget;
+    const editingObject = editing && editing.cozier3d ? (editing.isOriginal ? editing : editing.sprite.clones[0]) : null;
+    let view = plus.engineView === undefined ? 'scene' : plus.engineView;
+    if (view === 'model' && !editingObject) view = 'scene';
+    const OWN_VIEWS = ['scene', 'game', 'model'];
+    const shownView = OWN_VIEWS.includes(view) ? view : activeTabIndex;
+    const viewNow = useRef(view);
+    viewNow.current = view;
+    useGameScreen(vm);
 
     useEffect(() => {
         startRenderer(vm, subscribe);
@@ -1329,15 +1399,45 @@ const Engine = ({vm, activeTabIndex, targetIsStage, onActivateTab, onOpenLibrary
         return () => document.documentElement.classList.remove('cozier-engine');
     }, []);
 
-    // The Scene view covers the Code/Looks/Sounds area, so hide that while it's shown
+    // The Scene and Game views cover the Code/Looks/Sounds area, so hide that while they're shown
     useEffect(() => {
-        document.documentElement.classList.toggle('cozier-engine-scene', view === 'scene');
-        return () => document.documentElement.classList.remove('cozier-engine-scene');
+        const root = document.documentElement;
+        root.classList.toggle('cozier-engine-scene', OWN_VIEWS.includes(view));
+        root.classList.toggle('cozier-game-view', view === 'game');
+        return () => {
+            root.classList.remove('cozier-engine-scene');
+            root.classList.remove('cozier-game-view');
+        };
     }, [view]);
 
+    // Green flag shows the game; stop goes back to where you were
+    useEffect(() => {
+        let back = null;
+        const onStart = () => {
+            if (viewNow.current === 'game') return;
+            back = viewNow.current;
+            setState({engineView: 'game'});
+        };
+        const onStop = () => {
+            if (back !== null && viewNow.current === 'game') setState({engineView: back});
+            back = null;
+        };
+        vm.runtime.on('PROJECT_START', onStart);
+        vm.runtime.on('PROJECT_STOP_ALL', onStop);
+        return () => {
+            vm.runtime.off('PROJECT_START', onStart);
+            vm.runtime.off('PROJECT_STOP_ALL', onStop);
+        };
+    }, []);
+
+    // First visit: show the tour
+    useEffect(() => {
+        if (shouldShowTour()) setState({engineTour: 0});
+    }, []);
+
     const showView = id => {
-        if (id === 'scene') {
-            setState({engineView: 'scene'});
+        if (OWN_VIEWS.includes(id)) {
+            setState({engineView: id});
         } else {
             setState({engineView: 'tabs'});
             onActivateTab(id);
@@ -1358,6 +1458,7 @@ const Engine = ({vm, activeTabIndex, targetIsStage, onActivateTab, onOpenLibrary
                 onOpenLibrary={onOpenLibrary}
             />
             <CenterBar
+                isObject={!!editingObject}
                 targetIsStage={targetIsStage}
                 view={shownView}
                 vm={vm}
@@ -1370,13 +1471,22 @@ const Engine = ({vm, activeTabIndex, targetIsStage, onActivateTab, onOpenLibrary
                 vm={vm}
             />
             <Output vm={vm} />
+            <Splitters />
+            {typeof plus.engineTour === 'number' ? <Tour step={plus.engineTour} /> : null}
             <Inspector
                 focus={plus.engineFocus || null}
                 viewRef={viewRef}
                 vm={vm}
                 onOpenCode={() => showView(0)}
                 onOpenLooks={() => showView(1)}
+                onOpenModel={() => showView('model')}
             />
+            {view === 'model' && editingObject ? (
+                <ModelView
+                    key={editingObject.id}
+                    target={editingObject}
+                />
+            ) : null}
         </React.Fragment>
     );
 };

@@ -16,7 +16,6 @@ import searchIcon from '../components/action-menu/icon--search.svg';
 import RecordModal from './record-modal.jsx';
 import SoundEditor from './sound-editor.jsx';
 import SoundLibrary from './sound-library.jsx';
-import EmptyAssets from '../plus/components/empty-assets.jsx';
 import SoundEditorNotSupported from '../components/tw-sound-editor-not-supported/sound-editor-not-supported.jsx';
 
 import {getSoundLibrary} from '../lib/libraries/tw-async-libraries';
@@ -268,24 +267,7 @@ class SoundTab extends React.Component {
                     ) : (
                         <SoundEditorNotSupported />
                     )
-                ) : (isSupported && (
-                    <EmptyAssets
-                        icon={soundIcon}
-                        title="No sounds yet"
-                        text="Add a sound to edit it here: trim, loop, add effects and more."
-                        actions={[
-                            {label: intl.formatMessage(messages.addSound),
-                                img: addSoundFromLibraryIcon,
-                                onClick: onNewSoundFromLibraryClick},
-                            {label: intl.formatMessage(messages.recordSound),
-                                img: addSoundFromRecordingIcon,
-                                onClick: onNewSoundFromRecordingClick},
-                            {label: intl.formatMessage(messages.fileUploadSound),
-                                img: fileUploadIcon,
-                                onClick: this.handleFileUploadClick}
-                        ]}
-                    />
-                ))}
+                ) : null}
                 {this.props.soundRecorderVisible ? (
                     <RecordModal
                         onNewSound={this.handleNewSound}

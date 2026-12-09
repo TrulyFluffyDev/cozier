@@ -183,7 +183,7 @@ const GUIComponent = props => {
     } = omit(props, 'dispatch');
     const plus = usePlusState();
     const is3d = useSpace() === '3d';
-    useMiniStageAnchor(is3d ? '[data-engine-main]' : (MINI_STAGE_ANCHORS[props.activeTabIndex] || null));
+    useMiniStageAnchor(is3d ? null : (MINI_STAGE_ANCHORS[props.activeTabIndex] || null));
     if (children) {
         return <Box {...componentProps}>{children}</Box>;
     }
@@ -204,8 +204,19 @@ const GUIComponent = props => {
     );
     return (<MediaQuery minWidth={unconstrainedWidth}>{isUnconstrained => {
         const stageSize = resolveStageSize(stageSizeMode, isUnconstrained);
-        const miniStage = (is3d || !!MINI_STAGE_ANCHORS[activeTabIndex]) && !isFullScreen;
+        // plus: in 3D the stage is the game screen, shown in the engine's main area
+        const gameSlot = is3d && !isFullScreen;
+        const miniStage = !is3d && !!MINI_STAGE_ANCHORS[activeTabIndex] && !isFullScreen;
         const miniMode = plus.miniStage || 'small';
+        let stageSlotClass = plusStyles.stageSlot;
+        let slotStageSize = stageSize;
+        if (gameSlot) {
+            stageSlotClass = plusStyles.gameSlot;
+            slotStageSize = 'large';
+        } else if (miniStage) {
+            stageSlotClass = classNames(plusStyles.miniStage, {[plusStyles.miniStageMin]: miniMode === 'min'});
+            slotStageSize = miniMode === 'large' ? 'large' : 'small';
+        }
 
         const alwaysEnabledModals = (
             <React.Fragment>
@@ -485,19 +496,17 @@ const GUIComponent = props => {
 
                         <Box
                             className={classNames(styles.stageAndTargetWrapper, styles[stageSize], {
-                                [plusStyles.miniColumn]: miniStage
+                                [plusStyles.miniColumn]: miniStage || gameSlot
                             })}
                         >
                             {/* plus: while editing costumes the stage becomes a mini view */}
                             <div
-                                className={miniStage ? classNames(plusStyles.miniStage, {
-                                    [plusStyles.miniStageMin]: miniMode === 'min'
-                                }) : plusStyles.stageSlot}
+                                className={stageSlotClass}
+                                data-game-slot={gameSlot ? true : null}
                             >
                                 {miniStage ? (
                                     <MiniStageBar
                                         mode={miniMode}
-                                        title={is3d ? 'Game' : 'Stage'}
                                         vm={vm}
                                     />
                                 ) : null}
@@ -505,7 +514,7 @@ const GUIComponent = props => {
                                     isFullScreen={isFullScreen}
                                     isRendererSupported={isRendererSupported()}
                                     isRtl={isRtl}
-                                    stageSize={miniStage ? (miniMode === 'large' ? 'large' : 'small') : stageSize}
+                                    stageSize={slotStageSize}
                                     vm={vm}
                                 />
                             </div>

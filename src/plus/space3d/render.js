@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import {
     findObject, fx, getSpace, getWorld, objectTargets, rt, setPicker
 } from './state';
+import {buildModel, disposeModel, hasModel} from './model';
 
 const LAYER_EDITOR = 1;
 
@@ -78,6 +79,33 @@ const makeMaterial = (kind, color, opacity) => {
 
 const rad = d => d * Math.PI / 180;
 
+const LIB = {geometry, makeMaterial};
+let meshLoads = 0; // bumps when an imported mesh finishes loading, so models rebuild
+
+/** Build what an object looks like: a simple shape, or its model. */
+const buildLook = (t, o) => {
+    if (hasModel(o)) {
+        const group = buildModel(o.model, LIB, () => {
+            meshLoads++;
+        });
+        group.traverse(c => {
+            c.userData.target = t;
+        });
+        return group;
+    }
+    const mesh = new THREE.Mesh(geometry(o.shape), makeMaterial(o.material, o.color, o.opacity));
+    mesh.userData.target = t;
+    return mesh;
+};
+
+const lookKey = o => (hasModel(o) ? `model:${o.model.rev}:${meshLoads}:${o.model.center}` :
+    `${o.shape}|${o.material}|${o.color}|${o.opacity}`);
+
+const disposeLook = obj => {
+    if (obj.isMesh) obj.material.dispose();
+    else disposeModel(obj);
+};
+
 /** Gradient sky as a small cube texture (used for the background and for reflections). */
 const skyTexture = (top, bottom, ground) => {
     const size = 64;
@@ -123,7 +151,7 @@ class World {
         this.scene.add(this.hemi);
         this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
         this.sun.castShadow = true;
-        this.sun.shadow.mapSize.set(2048, 2048);
+        this.sun.shadow.mapSize.set(1536, 1536);
         this.sun.shadow.bias = -0.0004;
         this.sun.shadow.normalBias = 1.5;
         const sc = this.sun.shadow.camera;
@@ -136,20 +164,28 @@ class World {
         this.scene.add(this.sun);
         this.scene.add(this.sun.target);
         this.skyKey = '';
+        this.worldKey = '';
         this.focus = new THREE.Vector3();
     }
 
+    /**
+     * Update lights, sky and fog when the world settings (or the camera focus) changed.
+     * @return {boolean} whether anything changed
+     */
     applyWorld () {
         const w = getWorld();
+        const key = `${JSON.stringify(w)}|${Math.round(this.focus.x)},${Math.round(this.focus.y)},${Math.round(this.focus.z)}`;
+        if (key === this.worldKey) return false;
+        this.worldKey = key;
         const light = daylight(w.time);
         const night = '#0d1630';
         const dusk = Math.max(0, 1 - (Math.abs(Math.sin((w.time - 6) / 12 * Math.PI)) * 3));
         const skyTop = mix(night, w.sky, light);
         const horizon = mix(mix(night, w.horizon, light), '#ffb37a', dusk * 0.6);
         const ground = mix(horizon, '#6d6a62', 0.55);
-        const key = `${skyTop.getHexString()}|${horizon.getHexString()}`;
-        if (key !== this.skyKey) {
-            this.skyKey = key;
+        const skyKey = `${skyTop.getHexString()}|${horizon.getHexString()}`;
+        if (skyKey !== this.skyKey) {
+            this.skyKey = skyKey;
             if (this.scene.background) this.scene.background.dispose();
             const tex = skyTexture(`#${skyTop.getHexString()}`, `#${horizon.getHexString()}`,
                 `#${ground.getHexString()}`);
@@ -176,43 +212,70 @@ class World {
         } else {
             this.scene.fog = null;
         }
+        return true;
     }
 
+    /**
+     * Bring the meshes in line with the objects.
+     * @param {Runtime} runtime the runtime
+     * @return {boolean} whether anything visible changed since last time
+     */
     sync (runtime) {
         const seen = new Set();
+        let changed = false;
         objectTargets(runtime).forEach(t => {
             const o = t.cozier3d;
             seen.add(t);
             let entry = this.meshes.get(t);
-            const look = `${o.shape}|${o.material}|${o.color}|${o.opacity}`;
+            const look = lookKey(o);
             if (!entry) {
-                const mesh = new THREE.Mesh(geometry(o.shape), makeMaterial(o.material, o.color, o.opacity));
-                mesh.userData.target = t;
+                const mesh = buildLook(t, o);
                 this.scene.add(mesh);
-                entry = {mesh, look};
+                entry = {mesh, look, sig: ''};
                 this.meshes.set(t, entry);
+                changed = true;
             } else if (entry.look !== look) {
-                entry.mesh.geometry = geometry(o.shape);
-                entry.mesh.material.dispose();
-                entry.mesh.material = makeMaterial(o.material, o.color, o.opacity);
+                changed = true;
+                const old = entry.mesh;
+                const mesh = buildLook(t, o);
+                mesh.position.copy(old.position);
+                mesh.rotation.copy(old.rotation);
+                mesh.scale.copy(old.scale);
+                this.scene.add(mesh);
+                this.scene.remove(old);
+                disposeLook(old);
+                entry.mesh = mesh;
                 entry.look = look;
+                entry.sig = '';
             }
             const m = entry.mesh;
+            const sig = `${o.x},${o.y},${o.z},${o.yaw},${o.pitch},${o.roll},${o.sx},${o.sy},${o.sz},` +
+                `${t.visible},${o.shadow}`;
+            if (sig === entry.sig) return;
+            entry.sig = sig;
+            changed = true;
             m.position.set(o.x, o.y, o.z);
             m.rotation.set(rad(o.pitch), -rad(o.yaw), -rad(o.roll), 'YXZ');
             m.scale.set(Math.max(0.0001, o.sx / 100), Math.max(0.0001, o.sy / 100), Math.max(0.0001, o.sz / 100));
             m.visible = t.visible && o.opacity > 0;
-            m.castShadow = o.shadow && o.material !== 'glass' && o.material !== 'glow';
-            m.receiveShadow = true;
+            if (m.isMesh) {
+                m.castShadow = o.shadow && o.material !== 'glass' && o.material !== 'glow';
+                m.receiveShadow = true;
+            } else {
+                m.traverse(c => {
+                    if (c.isMesh) c.castShadow = !!o.shadow;
+                });
+            }
         });
         this.meshes.forEach((entry, t) => {
             if (!seen.has(t)) {
                 this.scene.remove(entry.mesh);
-                entry.mesh.material.dispose();
+                disposeLook(entry.mesh);
                 this.meshes.delete(t);
+                changed = true;
             }
         });
-        this.applyWorld();
+        return this.applyWorld() || changed;
     }
 
     meshList () {
@@ -231,10 +294,13 @@ const getWorldScene = () => world;
 const pickWith = (camera, ndcX, ndcY, meshes) => {
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
-    const hits = ray.intersectObjects(meshes, false);
+    const hits = ray.intersectObjects(meshes, true).filter(h => h.object.userData.target);
     if (hits.length) {
         const p = hits[0].point;
-        return {target: hits[0].object.userData.target, point: [p.x, p.y, p.z], mesh: hits[0].object};
+        // A model is a group of parts: hand back the object's top-level group
+        let mesh = hits[0].object;
+        while (mesh.parent && mesh.parent.userData.target === mesh.userData.target) mesh = mesh.parent;
+        return {target: hits[0].object.userData.target, point: [p.x, p.y, p.z], mesh};
     }
     const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const p = new THREE.Vector3();
@@ -256,7 +322,7 @@ class GameView {
             alpha: false,
             powerPreference: 'high-performance'});
         this.renderer.shadowMap.enabled = true;
-        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.shadowMap.type = THREE.PCFShadowMap;
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.renderer.toneMappingExposure = 1.05;
         this.camera = new THREE.PerspectiveCamera(60, 4 / 3, 2, 40000);
@@ -307,7 +373,9 @@ class GameView {
             this.labels.style.width = style;
             this.labels.style.height = `${h}px`;
         }
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        // Drawn at the size it shows on screen (the game screen can be scaled up), capped for speed
+        const shown = this.canvas.getBoundingClientRect().width / w || 1;
+        const dpr = Math.min(1.5, window.devicePixelRatio || 1) * Math.min(3, shown);
         if (this.canvas.width !== Math.round(w * dpr) || this.canvas.height !== Math.round(h * dpr)) {
             this.renderer.setPixelRatio(dpr);
             this.renderer.setSize(w, h, false);
@@ -408,8 +476,14 @@ class GameView {
         });
     }
 
+    /** In the editor the game only needs drawing while the Game view is open. */
+    hidden () {
+        const root = document.documentElement.classList;
+        return root.contains('cozier-engine') && !root.contains('cozier-game-view');
+    }
+
     render (dt) {
-        if (!this.attach()) return;
+        if (this.hidden() || !this.attach()) return;
         this.updateCamera(dt);
         this.renderer.render(world.scene, this.camera);
         this.updateLabels();
@@ -430,9 +504,9 @@ const frame = () => {
     const now = performance.now();
     const dt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 1 / 60;
     lastFrame = now;
-    world.sync(vmRef.runtime);
+    const changed = world.sync(vmRef.runtime);
     game.render(dt);
-    views.forEach(view => view.render(dt));
+    views.forEach(view => view.render(dt, changed));
 };
 
 /** Show or hide the 2D stage's backdrop so the world can be seen behind it. */
@@ -473,6 +547,7 @@ const getGameCamera = () => game && game.camera;
 export {
     THREE,
     LAYER_EDITOR,
+    LIB,
     start,
     addView,
     getWorldScene,

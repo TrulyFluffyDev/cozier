@@ -1,7 +1,6 @@
 /*
- * "Cozier look": an optional refresh of the whole workspace in the style of a calm modern chat app.
- * Near-black frame, soft dark panels with round corners and small gaps, pill-shaped menu items,
- * quiet borders and the Outfit typeface. Scratch's layout and blocks stay exactly where they are.
+ * "Cozier look": an optional refresh of the whole workspace in the style of a focused creative tool.
+ * Dark frame, docked panels with small corners and 1px lines, underlined tabs, system type. Scratch's layout and blocks stay exactly where they are.
  * Turned on/off in Settings. !important is needed because theme colors are set inline on <html>.
  */
 
@@ -19,7 +18,7 @@
     --cz-raised: #1c1f26;
     --cz-hover: #23262e;
     --cz-active: #2a2e37;
-    --cz-line: rgba(255, 255, 255, 0.06);
+    --cz-line: rgba(255, 255, 255, 0.085);
     --cz-text: #e8eaef;
     --cz-muted: #9aa1ad;
 
@@ -50,7 +49,7 @@
     --cz-raised: #eef1f5;
     --cz-hover: #e6eaf0;
     --cz-active: #dde3ea;
-    --cz-line: rgba(25, 35, 55, 0.08);
+    --cz-line: rgba(25, 35, 55, 0.12);
     --cz-text: #1f2530;
     --cz-muted: #667085;
 
@@ -77,7 +76,7 @@
 :global(html.cozier-look) [class*="modal_"],
 :global(html.cozier-look) [class*="menu_menu_"],
 :global(html.cozier-look) [data-plus-design-bar] {
-    font-family: "Cozier Outfit", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
 }
 
 /* ---------- Frame: panels float on the frame with small gaps ---------- */
@@ -87,14 +86,14 @@
 }
 
 :global(html.cozier-look) [class*="gui_flex-wrapper_"] {
-    gap: 0.375rem;
-    padding: 0 0.375rem 0.375rem;
+    gap: 0.25rem;
+    padding: 0 0.25rem 0.25rem;
     box-sizing: border-box;
 }
 
 :global(html.cozier-look) [class*="gui_blocks-wrapper_"],
 :global(html.cozier-look) [class*="gui_tabs_"] [class*="react-tabs__tab-panel--selected"] > * {
-    border-radius: 0 1rem 1rem 1rem;
+    border-radius: 0 0.375rem 0.375rem 0.375rem;
 }
 
 :global(html.cozier-look) [class*="gui_blocks-wrapper_"] {
@@ -102,14 +101,14 @@
     overflow: hidden;
 }
 
-/* Tabs: channel-style pills on the frame */
+/* Tabs: flat, the open one underlined in the accent */
 :global(html.cozier-look) [class*="gui_tab-list_"] {
     gap: 0.25rem;
 }
 
 :global(html.cozier-look) [class*="gui_tab_"] {
     border: none;
-    border-radius: 0.75rem 0.75rem 0 0;
+    border-radius: 0.375rem 0.375rem 0 0;
     background: transparent;
     color: var(--cz-muted);
     margin: 0;
@@ -122,9 +121,14 @@
 
 :global(html.cozier-look) [class*="gui_tab_"][class*="gui_is-selected_"] {
     background: var(--cz-main);
-    color: var(--looks-secondary);
+    color: var(--cz-text);
     border: 1px solid var(--cz-line);
     border-bottom: none;
+    box-shadow: inset 0 2px 0 var(--looks-secondary);
+}
+
+:global(html.cozier-look) [class*="gui_tab_"] {
+    transition: background-color 0.1s ease, color 0.1s ease;
 }
 
 /* Blocks workspace and palette in the panel colors */
@@ -142,32 +146,32 @@
 
 :global(html.cozier-look) .scratchCategoryMenuItem.categorySelected {
     background: var(--cz-active) !important;
-    border-radius: 0.625rem;
+    border-radius: 0.3125rem;
 }
 
 /* Right column */
 :global(html.cozier-look) [class*="stage_stage_"] {
-    border-radius: 1rem;
+    border-radius: 0.375rem;
     border-color: var(--cz-line);
 }
 
 :global(html.cozier-look) [class*="sprite-info_sprite-info_"] {
     background: var(--cz-main);
-    border-radius: 1rem 1rem 0 0;
+    border-radius: 0.375rem 0.375rem 0 0;
     border: 1px solid var(--cz-line);
     border-bottom-color: var(--cz-line);
 }
 
 :global(html.cozier-look) [class*="sprite-selector_sprite-selector_"] {
     background: var(--cz-panel);
-    border-radius: 0 0 1rem 1rem;
+    border-radius: 0 0 0.375rem 0.375rem;
     border: 1px solid var(--cz-line);
     border-top: none;
 }
 
 :global(html.cozier-look) [class*="stage-selector_stage-selector_"] {
     background: var(--cz-panel);
-    border-radius: 1rem;
+    border-radius: 0.375rem;
     border: 1px solid var(--cz-line);
 }
 
@@ -177,7 +181,7 @@
 }
 
 :global(html.cozier-look) [class*="sprite-selector-item_sprite-selector-item_"] {
-    border-radius: 0.875rem;
+    border-radius: 0.375rem;
     border-color: transparent;
     background: var(--cz-raised);
 }
@@ -188,7 +192,7 @@
 
 :global(html.cozier-look) [class*="sprite-selector-item_is-selected_"] {
     border-color: var(--looks-secondary);
-    box-shadow: 0 0 0 3px var(--looks-light-transparent);
+    box-shadow: 0 0 0 1px var(--looks-secondary);
 }
 
 /* Inputs: soft filled fields instead of outlined boxes */
@@ -196,25 +200,25 @@
 :global(html.cozier-look) [class*="sprite-info_"] input {
     background: var(--cz-raised);
     border-color: transparent;
-    border-radius: 0.625rem;
+    border-radius: 0.3125rem;
     color: var(--cz-text);
 }
 
 :global(html.cozier-look) [class*="input_input-form_"]:focus,
 :global(html.cozier-look) [class*="sprite-info_"] input:focus {
     border-color: var(--looks-secondary);
-    box-shadow: 0 0 0 3px var(--looks-light-transparent);
+    box-shadow: 0 0 0 1px var(--looks-secondary);
 }
 
-/* Sound list column + sound editor: rounded cards */
+/* Sound list column + sound editor: flat, even grid of effects that fits small and large stage modes */
 :global(html.cozier-look) [class*="sound-editor_waveform-container_"] {
-    border-radius: 0.875rem;
+    border-radius: 0.375rem;
     overflow: hidden;
 }
 
 :global(html.cozier-look) [class*="sound-editor_effect-button_"],
 :global(html.cozier-look) [class*="sound-editor_button_"] {
-    border-radius: 0.625rem;
+    border-radius: 0.3125rem;
 }
 
 /* Costume / sound list column */
@@ -231,7 +235,7 @@
 }
 
 :global(html.cozier-look) [class*="menu-bar_menu-bar-item_"][class*="menu-bar_hoverable_"] {
-    border-radius: 0.625rem;
+    border-radius: 0.3125rem;
     margin: 0 0.0625rem;
 }
 
@@ -247,7 +251,7 @@
 :global(html.cozier-look) [class*="menu-bar_title-field_"] {
     background: var(--cz-raised);
     border-color: transparent;
-    border-radius: 0.625rem;
+    border-radius: 0.3125rem;
     color: var(--cz-text);
 }
 
@@ -255,13 +259,13 @@
 :global(html.cozier-look) [class*="menu_menu_"] {
     background: var(--cz-raised);
     border: 1px solid var(--cz-line);
-    border-radius: 0.875rem;
+    border-radius: 0.375rem;
     padding: 0.3125rem;
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
 }
 
 :global(html.cozier-look) [class*="menu_menu-item_"] {
-    border-radius: 0.5rem;
+    border-radius: 0.3125rem;
     color: var(--cz-text);
 }
 
@@ -272,7 +276,7 @@
 
 /* Modals */
 :global(html.cozier-look) [class*="modal_modal-content_"] {
-    border-radius: 1.125rem;
+    border-radius: 0.5rem;
     border: 1px solid var(--cz-line);
 }
 
@@ -284,7 +288,7 @@
 
 :global(html.cozier-look) ::-webkit-scrollbar-thumb {
     background: var(--cz-active);
-    border-radius: 999px;
+    border-radius: 0.3125rem;
     border: 3px solid transparent;
     background-clip: content-box;
 }
@@ -296,4 +300,56 @@
 /* ---------- Focus mode: hide the stage & sprite column so the code gets the whole width ---------- */
 :global(html.cozier-focus-code) [class*="gui_stage-and-target-wrapper_"] {
     display: none !important;
+}
+
+/* Numbers line up and don't jump while they change */
+:global(html.cozier-look) input[type="number"],
+:global(html.cozier-look) [class*="sprite-info_"] input {
+    font-variant-numeric: tabular-nums;
+}
+
+:global(html.cozier-look) [class*="sound-editor_effects_"] {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(3.75rem, 1fr));
+    gap: 0.125rem;
+}
+
+:global(html.cozier-look) [class*="sound-editor_effect-button_"] {
+    padding: 0.3125rem 0 0.25rem;
+    border-radius: 0.3125rem;
+    transition: background-color 0.1s ease;
+}
+
+:global(html.cozier-look) [class*="sound-editor_effect-button_"]:hover {
+    background: var(--cz-hover);
+}
+
+:global(html.cozier-look) [class*="sound-editor_editor-container_"] {
+    padding: 0.625rem 0.75rem;
+}
+
+:global(html.cozier-look) [class*="sound-editor_row_"] + [class*="sound-editor_row_"] {
+    margin-top: 0.5rem;
+}
+
+/* ---------- Density: tool-sized type in the frame ---------- */
+:global(html.cozier-look) [class*="menu-bar_menu-bar_"] {
+    font-size: 0.75rem;
+}
+
+:global(html.cozier-look) [class*="menu-bar_menu-bar-item_"] {
+    font-weight: 500;
+}
+
+:global(html.cozier-look) [class*="gui_tab_"] {
+    font-size: 0.75rem;
+    font-weight: 500;
+}
+
+:global(html.cozier-look) [class*="gui_tab_"][class*="gui_is-selected_"] {
+    font-weight: 600;
+}
+
+:global(html.cozier-look) [class*="sprite-info_"] {
+    font-size: 0.75rem;
 }

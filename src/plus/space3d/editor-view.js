@@ -21,10 +21,10 @@ class EditorView {
         this.world = getWorldScene();
         this.renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
         this.renderer.shadowMap.enabled = true;
-        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.shadowMap.type = THREE.PCFShadowMap;
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.renderer.toneMappingExposure = 1.05;
-        this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+        this.renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
         this.canvas = this.renderer.domElement;
         container.appendChild(this.canvas);
 
@@ -50,6 +50,13 @@ class EditorView {
             this.dragging = e.value;
         });
         this.gizmo.addEventListener('objectChange', () => this.writeBack());
+        // Only draw when something changed: the camera, the handles, the selection or the world
+        this.dirty = true;
+        const redraw = () => {
+            this.dirty = true;
+        };
+        this.orbit.addEventListener('change', redraw);
+        this.gizmo.addEventListener('change', redraw);
 
         this.grid = new THREE.GridHelper(6000, 120, 0x7f8fa8, 0x7f8fa8);
         this.grid.material.transparent = true;
@@ -98,6 +105,7 @@ class EditorView {
         this.canvas.style.height = `${h}px`;
         this.camera.aspect = w / h;
         this.camera.updateProjectionMatrix();
+        this.dirty = true;
     }
 
     ndc (clientX, clientY) {
@@ -159,11 +167,13 @@ class EditorView {
     }
 
     setTool (tool) {
+        this.dirty = true;
         this.tool = tool;
         if (tool !== 'select') this.gizmo.setMode(tool === 'move' ? 'translate' : tool);
     }
 
     setSnap (on) {
+        this.dirty = true;
         this.snap = on;
         this.gizmo.setTranslationSnap(on ? 25 : null);
         this.gizmo.setRotationSnap(on ? THREE.MathUtils.degToRad(15) : null);
@@ -171,14 +181,17 @@ class EditorView {
     }
 
     setLocal (on) {
+        this.dirty = true;
         this.gizmo.setSpace(on ? 'local' : 'world');
     }
 
     setGrid (on) {
+        this.dirty = true;
         this.grid.visible = on;
     }
 
     focusSelected () {
+        this.dirty = true;
         const mesh = this.selectedMesh();
         if (!mesh) return;
         const box = new THREE.Box3().setFromObject(mesh);
@@ -191,6 +204,7 @@ class EditorView {
     }
 
     viewFrom (preset) {
+        this.dirty = true;
         const t = this.orbit.target;
         const d = Math.max(600, this.camera.position.distanceTo(t));
         const pos = {
@@ -214,10 +228,14 @@ class EditorView {
         };
     }
 
-    render () {
+    render (dt, changed) {
         if (!this.container.offsetParent) return; // hidden
         this.orbit.update();
         const mesh = this.selectedMesh();
+        const look = `${mesh ? mesh.uuid : ''}|${this.tool}|${this.grid.visible}`;
+        if (!this.dirty && !changed && look === this.lastLook) return;
+        this.lastLook = look;
+        this.dirty = false;
         if (mesh && mesh.visible !== false) {
             if (this.gizmo.object !== mesh) this.gizmo.attach(mesh);
             this.gizmo.enabled = this.tool !== 'select';

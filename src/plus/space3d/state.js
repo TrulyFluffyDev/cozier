@@ -248,7 +248,15 @@ const install = vm => {
     const toJSON = vm.toJSON;
     vm.toJSON = function (optTargetId, ...rest) {
         const json = toJSON.call(this, optTargetId, ...rest);
-        if (optTargetId || (space === '2d' && !objectTargets(runtime, false).length)) return json;
+        if (optTargetId) {
+            // One sprite (export, backpack): carry its 3D data along so it comes back as an object
+            const target = runtime.getTargetById(optTargetId);
+            if (!target || !target.cozier3d) return json;
+            const one = JSON.parse(json);
+            one.extensionStorage = Object.assign({}, one.extensionStorage, {[KEY]: {object: target.cozier3d}});
+            return JSON.stringify(one);
+        }
+        if (space === '2d' && !objectTargets(runtime, false).length) return json;
         // Save the scene as built, not mid-play
         const live = snapshot;
         if (live) {
@@ -303,6 +311,22 @@ const install = vm => {
             return result;
         });
     };
+    // Importing a sprite that was exported from the 3D editor makes it an object again
+    const addSprite = vm.addSprite;
+    vm.addSprite = function (...args) {
+        return addSprite.apply(this, args).then(result => {
+            const target = vm.editingTarget;
+            const stored = target && target.extensionStorage && target.extensionStorage[KEY];
+            if (stored && stored.object) {
+                target.cozier3d = normalizeObject(stored.object);
+                delete target.extensionStorage[KEY];
+                setSelected(target.id);
+                notify();
+            }
+            return result;
+        });
+    };
+
     const renameSprite = vm.renameSprite;
     vm.renameSprite = function (...args) {
         const r = renameSprite.apply(this, args);
