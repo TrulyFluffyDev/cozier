@@ -1,0 +1,617 @@
+/**
+ * Spaces: a project is either 2D (classic Scratch) or 3D.
+ *
+ * In a 3D project every sprite that has 3D data (`target.cozier3d`) is an Object in the world;
+ * other sprites stay 2D and draw on top as the HUD. Object data lives on the target, so it
+ * behaves like a sprite's x/y: clones copy it, blocks change it, and it is saved with the project
+ * (in `runtime.extensionStorage.cozier3d`, keyed by sprite name).
+ *
+ * Nothing here needs three.js, so 2D projects never load it.
+ */
+import {emptySprite} from '../../lib/empty-assets';
+
+const KEY = 'cozier3d';
+
+const SHAPES = ['box', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'torus', 'wedge'];
+const MATERIALS = ['soft', 'toon', 'shiny', 'metal', 'glow', 'glass'];
+const BODIES = ['none', 'solid', 'dynamic', 'character', 'zone'];
+const CAMERA_MODES = ['follow', 'top-down', 'eyes', 'free'];
+
+const WORLD_DEFAULTS = {
+    sky: '#a9d8ff',
+    horizon: '#eef6ff',
+    sun: 100,
+    ambient: 60,
+    time: 14,
+    fog: true,
+    fogDistance: 4000,
+    shadows: true,
+    gravity: 100,
+    resetOnStop: true,
+    camera: {
+        mode: 'follow',
+        target: '',
+        distance: 600,
+        angle: 30,
+        yaw: 0,
+        fov: 60,
+        smooth: 70,
+        x: 0,
+        y: 300,
+        z: 700,
+        pitch: -20
+    }
+};
+
+const OBJECT_DEFAULTS = {
+    shape: 'box',
+    color: '#ffbf4d',
+    material: 'soft',
+    opacity: 100,
+    x: 0,
+    y: 50,
+    z: 0,
+    yaw: 0,
+    pitch: 0,
+    roll: 0,
+    sx: 100,
+    sy: 100,
+    sz: 100,
+    body: 'solid',
+    bounce: 0,
+    friction: 50,
+    shadow: true
+};
+
+const listeners = new Set();
+let space = '2d';
+let world = JSON.parse(JSON.stringify(WORLD_DEFAULTS));
+let version = 0;
+let selected = null; // target id selected in the 3D editor
+let logLines = [];
+let pickAtMouse = () => null; // set by the renderer
+// Short-lived camera effects (not saved)
+const fx = {shake: 0, shakeUntil: 0};
+
+const notify = () => {
+    version++;
+    listeners.forEach(fn => fn());
+};
+
+const subscribe = fn => {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+};
+
+const getVersion = () => version;
+const getSpace = () => space;
+const getWorld = () => world;
+const getSelected = () => selected;
+const getLog = () => logLines;
+
+const num = (v, d) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : d;
+};
+
+const normalizeObject = raw => {
+    const o = Object.assign({}, OBJECT_DEFAULTS, raw || {});
+    if (!SHAPES.includes(o.shape)) o.shape = 'box';
+    if (!MATERIALS.includes(o.material)) o.material = 'soft';
+    if (!BODIES.includes(o.body)) o.body = 'solid';
+    ['x', 'y', 'z', 'yaw', 'pitch', 'roll', 'sx', 'sy', 'sz', 'bounce', 'friction', 'opacity']
+        .forEach(k => {
+            o[k] = num(o[k], OBJECT_DEFAULTS[k]);
+        });
+    o.shadow = o.shadow !== false;
+    return o;
+};
+
+const normalizeWorld = raw => {
+    const w = Object.assign({}, WORLD_DEFAULTS, raw || {});
+    w.camera = Object.assign({}, WORLD_DEFAULTS.camera, (raw && raw.camera) || {});
+    if (!CAMERA_MODES.includes(w.camera.mode)) w.camera.mode = 'follow';
+    return w;
+};
+
+/** Runtime-only state of an object (velocity, contacts, labels). Not saved. */
+const rt = target => {
+    if (!target.cozier3dRt) {
+        target.cozier3dRt = {vx: 0, vy: 0, vz: 0, grounded: false, touching: new Set(), label: null, tag: null, bar: null};
+    }
+    return target.cozier3dRt;
+};
+
+const is3DObject = target => !!(target && target.cozier3d);
+
+const objectTargets = (runtime, includeClones = true) => runtime.targets.filter(t =>
+    !t.isStage && t.cozier3d && (includeClones || t.isOriginal));
+
+const findObject = (runtime, name) => runtime.targets.find(t =>
+    t.isOriginal && !t.isStage && t.cozier3d && t.sprite.name === name);
+
+const setSelected = id => {
+    if (selected === id) return;
+    selected = id;
+    notify();
+};
+
+const print = text => {
+    const line = {time: new Date(), text: String(text)};
+    logLines = logLines.concat(line).slice(-200);
+    notify();
+};
+
+const clearLog = () => {
+    logLines = [];
+    notify();
+};
+
+const setPicker = fn => {
+    pickAtMouse = fn || (() => null);
+};
+
+const pick = (x, y) => pickAtMouse(x, y);
+
+/** Change world settings (shallow, camera merged). */
+const updateWorld = patch => {
+    const camera = patch.camera ? Object.assign({}, world.camera, patch.camera) : world.camera;
+    world = Object.assign({}, world, patch, {camera});
+    notify();
+};
+
+/** Change an object's data and refresh the UI. */
+const updateObject = (target, patch) => {
+    if (!target || !target.cozier3d) return;
+    Object.assign(target.cozier3d, patch);
+    notify();
+};
+
+let vmRef = null;
+let pendingSpace = null;
+let loadedOnce = false;
+
+/** Whether a project has finished loading since the page opened. */
+const hasLoaded = () => loadedOnce;
+
+/** The next project that loads (File > New) starts in this space. */
+const setPendingSpace = next => {
+    pendingSpace = next;
+};
+
+const save = runtime => {
+    const objects = {};
+    objectTargets(runtime, false).forEach(t => {
+        objects[t.sprite.name] = Object.assign({}, t.cozier3d);
+    });
+    runtime.extensionStorage[KEY] = {space, world, objects};
+};
+
+const load = runtime => {
+    const data = runtime.extensionStorage[KEY];
+    space = data && data.space === '3d' ? '3d' : '2d';
+    world = normalizeWorld(data && data.world);
+    const objects = (data && data.objects) || {};
+    runtime.targets.forEach(t => {
+        if (t.isStage) return;
+        const raw = objects[t.sprite.name];
+        if (raw) {
+            t.cozier3d = normalizeObject(raw);
+        } else {
+            delete t.cozier3d;
+        }
+        delete t.cozier3dRt;
+    });
+    selected = null;
+    logLines = [];
+    notify();
+};
+
+// Play snapshot: like a game engine, the scene goes back to how you built it when you press stop
+let snapshot = null;
+
+const takeSnapshot = runtime => {
+    if (snapshot) return;
+    snapshot = new Map();
+    objectTargets(runtime, false).forEach(t => snapshot.set(t, Object.assign({}, t.cozier3d)));
+    snapshot.world = JSON.parse(JSON.stringify(world));
+    notify();
+};
+
+const restoreSnapshot = runtime => {
+    if (!snapshot) return;
+    const snap = snapshot;
+    snapshot = null;
+    if (world.resetOnStop) {
+        snap.forEach((data, t) => {
+            if (runtime.targets.includes(t)) {
+                t.cozier3d = data;
+                delete t.cozier3dRt;
+            }
+        });
+        world = snap.world;
+    }
+    notify();
+};
+
+const isPlaying = () => !!snapshot;
+
+/**
+ * Hook the VM once: save/load, clones, duplicates and the say bubbles of 3D objects.
+ * @param {VirtualMachine} vm the VM
+ */
+const install = vm => {
+    if (vmRef) return;
+    vmRef = vm;
+    const runtime = vm.runtime;
+
+    const toJSON = vm.toJSON;
+    vm.toJSON = function (optTargetId, ...rest) {
+        const json = toJSON.call(this, optTargetId, ...rest);
+        if (optTargetId || (space === '2d' && !objectTargets(runtime, false).length)) return json;
+        // Save the scene as built, not mid-play
+        const live = snapshot;
+        if (live) {
+            const now = new Map();
+            live.forEach((data, t) => {
+                now.set(t, t.cozier3d);
+                t.cozier3d = data;
+            });
+            save(runtime);
+            now.forEach((data, t) => {
+                t.cozier3d = data;
+            });
+        } else {
+            save(runtime);
+        }
+        const obj = JSON.parse(json);
+        obj.extensionStorage = Object.assign({}, obj.extensionStorage, {[KEY]: runtime.extensionStorage[KEY]});
+        return JSON.stringify(obj);
+    };
+
+    runtime.on('PROJECT_LOADED', () => {
+        loadedOnce = true;
+        load(runtime);
+        if (pendingSpace) {
+            const next = pendingSpace;
+            pendingSpace = null;
+            // eslint-disable-next-line no-use-before-define
+            if (next === '3d') setTimeout(() => setUp3DProject(vm));
+        }
+    });
+    runtime.on('PROJECT_START', () => {
+        if (space === '3d') takeSnapshot(runtime);
+    });
+    runtime.on('PROJECT_STOP_ALL', () => restoreSnapshot(runtime));
+
+    // Clones (and duplicated sprites) copy their object data
+    runtime.on('targetWasCreated', (target, source) => {
+        if (source && source.cozier3d && !target.cozier3d) {
+            target.cozier3d = Object.assign({}, source.cozier3d);
+        }
+    });
+    const duplicateSprite = vm.duplicateSprite;
+    vm.duplicateSprite = function (targetId) {
+        const source = runtime.getTargetById(targetId);
+        return duplicateSprite.call(this, targetId).then(result => {
+            const copy = vm.editingTarget;
+            if (source && source.cozier3d && copy && copy !== source && !copy.cozier3d) {
+                copy.cozier3d = Object.assign({}, source.cozier3d, {x: source.cozier3d.x + 120});
+                setSelected(copy.id);
+                notify();
+            }
+            return result;
+        });
+    };
+    const renameSprite = vm.renameSprite;
+    vm.renameSprite = function (...args) {
+        const r = renameSprite.apply(this, args);
+        notify();
+        return r;
+    };
+
+    // 3D objects show their speech in the 3D view, not as a 2D bubble
+    runtime.on('SAY', (target, type, text) => {
+        if (!target || !target.cozier3d) return;
+        rt(target).label = text === '' ? null : {kind: type, text: String(text)};
+    });
+    const looks = runtime.ext_scratch3_looks;
+    if (looks && looks._renderBubble) {
+        const renderBubble = looks._renderBubble;
+        looks._renderBubble = function (target) {
+            if (target && target.cozier3d) {
+                if (this._onTargetWillExit) this._onTargetWillExit(target);
+                return;
+            }
+            return renderBubble.call(this, target);
+        };
+    }
+
+    runtime.on('targetWasRemoved', target => {
+        if (target.id === selected) setSelected(null);
+    });
+    vm.on('targetsUpdate', () => notify());
+};
+
+const uniqueName = (runtime, base) => {
+    const names = new Set(runtime.targets.map(t => t.sprite && t.sprite.name));
+    if (!names.has(base)) return base;
+    let i = 2;
+    while (names.has(`${base}${i}`)) i++;
+    return `${base}${i}`;
+};
+
+/**
+ * Add a 3D object as a new sprite (it gets its own scripts, like any sprite).
+ * @param {VirtualMachine} vm the VM
+ * @param {string} name base name
+ * @param {object} data object data
+ * @return {Promise<RenderedTarget>} the new target
+ */
+const addObject = (vm, name, data) => {
+    const sprite = emptySprite(uniqueName(vm.runtime, name), '', 'model');
+    sprite.visible = true;
+    return vm.addSprite(JSON.stringify(sprite)).then(() => {
+        const target = vm.editingTarget;
+        target.cozier3d = normalizeObject(data);
+        setSelected(target.id);
+        notify();
+        return target;
+    });
+};
+
+/** Make an empty 2D sprite for the HUD. */
+const addHudSprite = vm => {
+    const sprite = emptySprite(uniqueName(vm.runtime, 'HUD'), '', 'costume1');
+    return vm.addSprite(JSON.stringify(sprite)).then(() => {
+        setSelected(vm.editingTarget.id);
+        notify();
+    });
+};
+
+/* ---------- Starter scripts and prefabs ---------- */
+
+let uidCounter = 0;
+const bid = () => `c3d${Date.now().toString(36)}${(uidCounter++).toString(36)}`;
+
+// Menu inputs of extension blocks are shadow blocks holding one field
+const MENUS = {
+    cozier3dCamera_follow: {MODE: 'cameraMode', OBJ: 'targets'},
+    cozier3d_moveWithKeys: {KEYS: 'keys'},
+    cozier3d_turn: {WAY: 'turns'},
+    cozier3dPhysics_whenTouch: {OBJ: 'touchables'}
+};
+
+/**
+ * Build one script as VM block JSON.
+ * Each step is [opcode, inputs, fields, wrapsNext]; numbers become number inputs, other values text inputs,
+ * and fields listed in MENUS become menu shadows.
+ * @param {Array} steps hat first, then commands
+ * @param {number} x workspace x
+ * @param {number} y workspace y
+ * @return {Array} blocks
+ */
+const script = (steps, x, y) => {
+    const blocks = [];
+    let prev = null;
+    let wrap = null;
+    steps.forEach(([opcode, inputs = {}, fields = {}, wraps = false], i) => {
+        const id = bid();
+        const block = {id,
+            opcode,
+            inputs: {},
+            fields: {},
+            next: null,
+            parent: prev ? prev.id : null,
+            shadow: false,
+            topLevel: i === 0};
+        if (i === 0) Object.assign(block, {x, y});
+        blocks.push(block);
+        const menus = MENUS[opcode] || {};
+        Object.keys(inputs).forEach(name => {
+            const sid = bid();
+            const isNum = typeof inputs[name] === 'number';
+            const field = isNum ? 'NUM' : 'TEXT';
+            blocks.push({id: sid,
+                opcode: isNum ? 'math_number' : 'text',
+                inputs: {},
+                fields: {[field]: {name: field, value: String(inputs[name])}},
+                next: null,
+                parent: id,
+                shadow: true,
+                topLevel: false});
+            block.inputs[name] = {name, block: sid, shadow: sid};
+        });
+        Object.keys(fields).forEach(name => {
+            if (menus[name]) {
+                const sid = bid();
+                const ext = opcode.split('_')[0];
+                blocks.push({id: sid,
+                    opcode: `${ext}_menu_${menus[name]}`,
+                    inputs: {},
+                    fields: {[menus[name]]: {name: menus[name], value: fields[name]}},
+                    next: null,
+                    parent: id,
+                    shadow: true,
+                    topLevel: false});
+                block.inputs[name] = {name, block: sid, shadow: sid};
+            } else {
+                block.fields[name] = {name, value: fields[name]};
+            }
+        });
+        if (wrap) {
+            wrap.inputs.SUBSTACK = {name: 'SUBSTACK', block: id, shadow: null};
+            wrap = null;
+        } else if (prev) {
+            prev.next = id;
+        }
+        if (wraps) wrap = block;
+        prev = block;
+    });
+    return blocks;
+};
+
+const PREFABS = {
+    player: {
+        name: 'Player',
+        data: {shape: 'capsule',
+            color: '#5aa9ff',
+            material: 'toon',
+            y: 60,
+            sx: 80,
+            sy: 120,
+            sz: 80,
+            body: 'character'},
+        scripts: () => script([
+            ['event_whenflagclicked'],
+            ['cozier3dCamera_follow', {}, {MODE: 'follow', OBJ: '_myself_'}],
+            ['control_forever', {}, {}, true],
+            ['cozier3d_moveWithKeys', {SPEED: 10}, {KEYS: 'WASD + arrows'}]
+        ], 40, 40).concat(script([
+            ['event_whenkeypressed', {}, {KEY_OPTION: 'space'}],
+            ['cozier3dPhysics_jump', {POWER: 10}]
+        ], 40, 360))
+    },
+    coin: {
+        name: 'Coin',
+        data: {shape: 'cylinder',
+            color: '#ffd23f',
+            material: 'shiny',
+            y: 70,
+            sx: 60,
+            sy: 10,
+            sz: 60,
+            pitch: 90,
+            body: 'zone'},
+        scripts: () => script([
+            ['event_whenflagclicked'],
+            ['looks_show'],
+            ['control_forever', {}, {}, true],
+            ['cozier3d_turn', {DEG: 4}, {WAY: 'right'}]
+        ], 40, 40).concat(script([
+            ['cozier3dPhysics_whenTouch', {}, {OBJ: 'Player'}],
+            ['looks_hide']
+        ], 40, 360))
+    },
+    wall: {name: 'Wall', data: {shape: 'box', color: '#d8d2e6', y: 100, sx: 400, sy: 200, sz: 30}},
+    platform: {name: 'Platform', data: {shape: 'box', color: '#a990ff', y: 150, sx: 300, sy: 30, sz: 300}},
+    ramp: {name: 'Ramp', data: {shape: 'wedge', color: '#ffb36b', y: 50, sx: 200, sy: 100, sz: 300}},
+    zone: {name: 'Zone',
+        data: {shape: 'cylinder',
+            color: '#7ee081',
+            material: 'glow',
+            opacity: 35,
+            y: 5,
+            sx: 300,
+            sy: 10,
+            sz: 300,
+            body: 'zone',
+            shadow: false}}
+};
+
+/**
+ * Add a ready-made object (with its starter scripts).
+ * @param {VirtualMachine} vm the VM
+ * @param {string} kind key of PREFABS
+ * @param {object} at position override
+ * @return {Promise<RenderedTarget>} the new object
+ */
+const addPrefab = (vm, kind, at = {}) => {
+    const p = PREFABS[kind];
+    if (!p) return Promise.resolve(null);
+    return addObject(vm, p.name, Object.assign({}, p.data, at)).then(target => {
+        if (!p.scripts) return target;
+        return Promise.resolve(vm.shareBlocksToTarget(p.scripts(), target.id)).then(() => {
+            vm.emitWorkspaceUpdate();
+            return target;
+        });
+    });
+};
+
+/**
+ * Start a fresh 3D project: ground, a few props, a player with starter code and a follow camera.
+ * @param {VirtualMachine} vm the VM (a new default project should already be loaded)
+ * @return {Promise} done
+ */
+const setUp3DProject = vm => {
+    const runtime = vm.runtime;
+    space = '3d';
+    world = normalizeWorld({camera: {mode: 'follow', target: 'Player'}});
+    runtime.targets.filter(t => !t.isStage && t.isOriginal).forEach(t => vm.deleteSprite(t.id));
+    return addObject(vm, 'Ground', {color: '#8fcf72', y: -10, sx: 3000, sy: 20, sz: 3000})
+        .then(() => addObject(vm, 'Crate', {color: '#d9a066', x: 300, y: 60, z: -250, sx: 120, sy: 120, sz: 120}))
+        .then(() => addObject(vm, 'Ball', {shape: 'sphere',
+            color: '#ff7a8a',
+            material: 'shiny',
+            x: -280,
+            y: 200,
+            z: -150,
+            body: 'dynamic',
+            bounce: 60}))
+        .then(() => addPrefab(vm, 'ramp', {x: -350, z: -550}))
+        .then(() => addPrefab(vm, 'coin', {x: 300, y: 190, z: -250}))
+        .then(() => addPrefab(vm, 'player'))
+        .then(player => {
+            vm.setEditingTarget(player.id);
+            setSelected(player.id);
+            notify();
+        });
+};
+
+/** Switch the current project between spaces. */
+const setSpace = next => {
+    if (next === space) return;
+    space = next === '3d' ? '3d' : '2d';
+    notify();
+};
+
+/** Turn an existing 2D sprite into a 3D object, or back. */
+const makeObject = (target, on) => {
+    if (on) {
+        target.cozier3d = normalizeObject({});
+    } else {
+        delete target.cozier3d;
+        delete target.cozier3dRt;
+    }
+    notify();
+};
+
+export {
+    KEY,
+    SHAPES,
+    MATERIALS,
+    BODIES,
+    CAMERA_MODES,
+    OBJECT_DEFAULTS,
+    install,
+    subscribe,
+    notify as touch,
+    getVersion,
+    getSpace,
+    setSpace,
+    getWorld,
+    updateWorld,
+    updateObject,
+    getSelected,
+    setSelected,
+    getLog,
+    print,
+    clearLog,
+    setPicker,
+    pick,
+    rt,
+    is3DObject,
+    objectTargets,
+    findObject,
+    addObject,
+    addHudSprite,
+    makeObject,
+    setUp3DProject,
+    addPrefab,
+    setPendingSpace,
+    hasLoaded,
+    PREFABS,
+    isPlaying,
+    normalizeObject,
+    fx
+};

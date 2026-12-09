@@ -7,6 +7,10 @@ import TextBlocksModal from './text-blocks-modal.jsx';
 import FindUsesPanel from './find-uses-panel.jsx';
 import DevicePreview from './device-preview.jsx';
 import PopoutStage from './popout-stage.jsx';
+import SpacesDialog from '../space3d/spaces-dialog.jsx';
+import {
+    getSpace, hasLoaded, setPendingSpace, setUp3DProject, subscribe as subscribeSpace
+} from '../space3d/state';
 import {getAction, registerActions, setState, usePlusState} from '../store';
 import {getProfiles, detectCategory, clampSize} from '../devices';
 import {applyLookClasses, toggleFocus, toggleLook} from '../look';
@@ -25,9 +29,39 @@ import {persistTheme} from '../../lib/themes/themePersistance';
  * Root of the plus features. Rendered once inside the GUI.
  * @returns {React.ReactElement} layer
  */
+let askedAtStartup = false;
+
 const PlusLayer = props => {
-    const {vm, isPlayerOnly, dispatch, theme} = props;
+    const {vm, isPlayerOnly, dispatch, theme, projectId} = props;
     const plus = usePlusState();
+
+    // 3D projects draw their world behind the stage, in the editor and in the player
+    useEffect(() => {
+        const check = () => {
+            if (getSpace() !== '3d') return;
+            import(/* webpackChunkName: "cozier-3d" */ '../space3d/render').then(m => m.start(vm, subscribeSpace));
+        };
+        check();
+        return subscribeSpace(check);
+    }, []);
+
+    // Spaces: a brand new project asks "2D or 3D?"
+    useEffect(() => {
+        if (isPlayerOnly || askedAtStartup || projectId !== '0' || window.location.hash.length > 1) return;
+        askedAtStartup = true;
+        setState({spacesDialog: {}});
+    }, [projectId, isPlayerOnly]);
+
+    const pickSpace = space => {
+        const dialog = plus.spacesDialog || {};
+        setState({spacesDialog: null});
+        if (dialog.onPick) {
+            dialog.onPick(space);
+        } else if (space === '3d') {
+            if (hasLoaded()) setUp3DProject(vm);
+            else setPendingSpace('3d');
+        }
+    };
 
     // Actions the command palette can run
     useEffect(() => {
@@ -111,6 +145,12 @@ const PlusLayer = props => {
             {plus.findUses && !isPlayerOnly ? <FindUsesPanel vm={vm} /> : null}
             {plus.stageHost === 'device' ? <DevicePreview vm={vm} /> : null}
             {plus.stageHost === 'popout' ? <PopoutStage vm={vm} /> : null}
+            {plus.spacesDialog && !isPlayerOnly ? (
+                <SpacesDialog
+                    onClose={() => setState({spacesDialog: null})}
+                    onPick={pickSpace}
+                />
+            ) : null}
         </React.Fragment>
     );
 };
@@ -118,10 +158,12 @@ const PlusLayer = props => {
 PlusLayer.propTypes = {
     dispatch: PropTypes.func,
     isPlayerOnly: PropTypes.bool,
+    projectId: PropTypes.string,
     theme: PropTypes.object, // eslint-disable-line react/forbid-prop-types
     vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
 
 export default connect(state => ({
+    projectId: state.scratchGui.projectState.projectId,
     theme: state.scratchGui.theme.theme
 }))(PlusLayer);

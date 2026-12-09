@@ -42,6 +42,9 @@ import {
 } from '../reducers/editor-tab';
 import AddonHooks from '../addons/hooks.js';
 import {attachWorkspace as plusAttachWorkspace, detachWorkspace as plusDetachWorkspace} from '../plus/workspace.js';
+import {filterCategories as plusFilterCategories, filterToolboxXML as plusFilterToolboxXML}
+    from '../plus/space3d/toolbox.js';
+import {subscribe as plusSubscribeSpace, getSpace as plusGetSpace} from '../plus/space3d/state.js';
 import LoadScratchBlocksHOC from '../lib/tw-load-scratch-blocks-hoc.jsx';
 import {findTopBlock} from '../lib/backpack/code-payload.js';
 import {gentlyRequestPersistentStorage} from '../lib/tw-persistent-storage.js';
@@ -168,6 +171,14 @@ class Blocks extends React.Component {
         this.workspace = this.ScratchBlocks.inject(this.blocks, workspaceConfig);
         AddonHooks.blocklyWorkspace = this.workspace;
         plusAttachWorkspace(this.ScratchBlocks, this.workspace, this.props.vm, () => this.props.toolboxXML);
+        // plus: 2D and 3D projects show different block categories
+        let lastSpace = plusGetSpace();
+        this.plusUnsubscribeSpace = plusSubscribeSpace(() => {
+            if (plusGetSpace() === lastSpace) return;
+            lastSpace = plusGetSpace();
+            const toolboxXML = this.getToolboxXML();
+            if (toolboxXML) this.props.updateToolboxState(toolboxXML);
+        });
 
         // Register buttons under new callback keys for creating variables,
         // lists, and procedures from extensions.
@@ -290,6 +301,7 @@ class Blocks extends React.Component {
         this.detachVM();
         this.unmounted = true;
         plusDetachWorkspace(this.workspace);
+        if (this.plusUnsubscribeSpace) this.plusUnsubscribeSpace();
         this.workspace.dispose();
         clearTimeout(this.toolboxUpdateTimeout);
 
@@ -451,16 +463,16 @@ class Blocks extends React.Component {
             const stageCostumes = stage.getCostumes();
             const targetCostumes = target.getCostumes();
             const targetSounds = target.getSounds();
-            const dynamicBlocksXML = injectExtensionCategoryTheme(
+            const dynamicBlocksXML = plusFilterCategories(injectExtensionCategoryTheme(
                 this.props.vm.runtime.getBlocksXML(target),
                 this.props.theme
-            );
-            return makeToolboxXML(false, target.isStage, target.id, dynamicBlocksXML,
+            ), target);
+            return plusFilterToolboxXML(makeToolboxXML(false, target.isStage, target.id, dynamicBlocksXML,
                 targetCostumes[targetCostumes.length - 1].name,
                 stageCostumes[stageCostumes.length - 1].name,
                 targetSounds.length > 0 ? targetSounds[targetSounds.length - 1].name : '',
                 this.props.theme.getBlockColors()
-            );
+            ), target);
         } catch {
             return null;
         }

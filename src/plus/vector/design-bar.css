@@ -209,7 +209,7 @@
     flex-wrap: wrap;
     align-items: center;
     row-gap: 0.25rem;
-    max-width: calc(100% - 21rem);
+    max-width: calc(100% - 15rem);
     padding: 0.25rem 0.375rem;
     border-radius: 0.875rem;
     background: var(--ui-primary);
@@ -376,8 +376,8 @@
 /* Size readout: bottom right of the canvas */
 .end {
     position: absolute;
+    top: 0.5rem;
     right: 0.625rem;
-    bottom: 0.625rem;
     display: flex;
     align-items: center;
     gap: 0.25rem;

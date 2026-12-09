@@ -30,6 +30,7 @@ import {
 } from '../../plus/store';
 import plusStyles from '../../plus/plus.css';
 import {toggleFocus} from '../../plus/look';
+import {setPendingSpace} from '../../plus/space3d/state';
 import SleeprButton from '../../plus/sleepr/sleepr-button.jsx';
 import cozierLogo from '../../plus/assets/cozier-logo.png';
 import {APP_NAME, APP_FULL_NAME} from '../../lib/brand.js';
@@ -267,7 +268,12 @@ class MenuBar extends React.Component {
         );
         this.props.onRequestCloseFile();
         if (readyToReplaceProject) {
-            this.props.onClickNew(this.props.canSave && this.props.canCreateNew);
+            // plus: Spaces, ask "2D or 3D?" first
+            const canSave = this.props.canSave && this.props.canCreateNew;
+            setPlusState({spacesDialog: {onPick: space => {
+                setPendingSpace(space);
+                this.props.onClickNew(canSave);
+            }}});
         }
         this.props.onRequestCloseFile();
     }
@@ -361,9 +367,9 @@ class MenuBar extends React.Component {
         if (modifier) {
             if (event.key.toLowerCase() === 's') {
                 this.props.handleSaveProject();
-                event.preventDefault();    
+                event.preventDefault();
             } else if (event.key.toLowerCase() === 'o') {
-                event.preventDefault();    
+                event.preventDefault();
                 this.props.onStartSelectingFileUpload();
             }
         }

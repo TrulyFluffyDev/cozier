@@ -54,15 +54,20 @@ import particlesIcon from '!../../lib/tw-recolor/build!./icon--particles.svg';
 import {usePlusState} from '../../plus/store';
 import {MiniStageBar, useMiniStageAnchor} from '../../plus/components/mini-stage.jsx';
 import plusStyles from '../../plus/plus.css';
+import useSpace from '../../plus/space3d/use-space';
 
 // plus: the Particles tab loads when first opened
 const ParticlesTab = React.lazy(() => import(
     /* webpackChunkName: "cozier-particles" */ '../../plus/particles/particles-tab.jsx'
 ));
+// plus: the 3D editor loads only for 3D projects
+const Engine3D = React.lazy(() => import(
+    /* webpackChunkName: "cozier-3d" */ '../../plus/space3d/engine.jsx'
+));
 // plus: what the mini stage floats over on the Costumes and Particles tabs
 const MINI_STAGE_ANCHORS = {
-    1: '[class*="paint-editor_canvas-container_"]',
-    3: '[class*="particles-tab_canvas_"]|[class*="particles-tab_empty-big_"]'
+    1: '[class*="asset-panel_detail-area_"]',
+    3: '[class*="particles-tab_stage-area_"]|[class*="particles-tab_empty-big_"]'
 };
 
 const messages = defineMessages({
@@ -177,7 +182,8 @@ const GUIComponent = props => {
         ...componentProps
     } = omit(props, 'dispatch');
     const plus = usePlusState();
-    useMiniStageAnchor(MINI_STAGE_ANCHORS[props.activeTabIndex] || null);
+    const is3d = useSpace() === '3d';
+    useMiniStageAnchor(is3d ? '[data-engine-main]' : (MINI_STAGE_ANCHORS[props.activeTabIndex] || null));
     if (children) {
         return <Box {...componentProps}>{children}</Box>;
     }
@@ -198,7 +204,7 @@ const GUIComponent = props => {
     );
     return (<MediaQuery minWidth={unconstrainedWidth}>{isUnconstrained => {
         const stageSize = resolveStageSize(stageSizeMode, isUnconstrained);
-        const miniStage = !!MINI_STAGE_ANCHORS[activeTabIndex] && !isFullScreen;
+        const miniStage = (is3d || !!MINI_STAGE_ANCHORS[activeTabIndex]) && !isFullScreen;
         const miniMode = plus.miniStage || 'small';
 
         const alwaysEnabledModals = (
@@ -470,6 +476,11 @@ const GUIComponent = props => {
                             {backpackVisible ? (
                                 <Backpack host={backpackHost} />
                             ) : null}
+                            {is3d ? (
+                                <React.Suspense fallback={null}>
+                                    <Engine3D vm={vm} />
+                                </React.Suspense>
+                            ) : null}
                         </Box>
 
                         <Box
@@ -486,6 +497,7 @@ const GUIComponent = props => {
                                 {miniStage ? (
                                     <MiniStageBar
                                         mode={miniMode}
+                                        title={is3d ? 'Game' : 'Stage'}
                                         vm={vm}
                                     />
                                 ) : null}

@@ -1,5 +1,5 @@
 /**
- * Mini stage: while editing costumes or particles the stage floats over the top-right corner of
+ * Mini stage: while editing costumes or particles the stage floats over the bottom-right corner of
  * the work area (the sprite column is hidden), with its own small bar.
  */
 import PropTypes from 'prop-types';
@@ -11,7 +11,7 @@ import stopIcon from '../../components/stop-all/icon--stop-all.svg';
 import styles from '../plus.css';
 
 /**
- * Keep CSS variables pointing at the top-right corner of the element the mini stage floats over.
+ * Keep CSS variables pointing at the bottom-right corner of the element the mini stage floats over.
  * @param {?string} selector element to follow (null = off)
  */
 const useMiniStageAnchor = selector => {
@@ -25,11 +25,13 @@ const useMiniStageAnchor = selector => {
             if (!el) return;
             const r = el.getBoundingClientRect();
             if (!r.width) return;
-            const key = `${Math.round(r.top)}|${Math.round(window.innerWidth - r.right)}`;
+            const bottom = Math.round(window.innerHeight - r.bottom);
+            const right = Math.round(window.innerWidth - r.right);
+            const key = `${bottom}|${right}`;
             if (key === last) return;
             last = key;
-            root.style.setProperty('--cozier-anchor-top', `${Math.round(r.top)}px`);
-            root.style.setProperty('--cozier-anchor-right', `${Math.round(window.innerWidth - r.right)}px`);
+            root.style.setProperty('--cozier-anchor-bottom', `${bottom}px`);
+            root.style.setProperty('--cozier-anchor-right', `${right}px`);
         };
         measure();
         const timer = setInterval(measure, 250);
@@ -41,7 +43,7 @@ const useMiniStageAnchor = selector => {
     }, [selector]);
 };
 
-const MiniStageBar = ({vm, mode}) => (
+const MiniStageBar = ({vm, mode, title}) => (
     <div className={styles.miniBar}>
         <button
             className={styles.miniButton}
@@ -65,7 +67,7 @@ const MiniStageBar = ({vm, mode}) => (
                 draggable={false}
             />
         </button>
-        <span className={styles.miniTitle}>{'Stage'}</span>
+        <span className={styles.miniTitle}>{title || 'Stage'}</span>
         {mode === 'min' ? (
             <button
                 className={styles.miniButton}
@@ -91,6 +93,7 @@ const MiniStageBar = ({vm, mode}) => (
 
 MiniStageBar.propTypes = {
     mode: PropTypes.string,
+    title: PropTypes.string,
     vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
 

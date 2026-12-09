@@ -77,6 +77,7 @@ const base = {
                 path.resolve(__dirname, 'src'),
                 /node_modules[\\/]scratch-[^\\/]+[\\/]src/,
                 /node_modules[\\/]pify/,
+                /node_modules[\\/]three[\\/]/,
                 /node_modules[\\/]@vernier[\\/]godirect/
             ],
             options: {
@@ -84,6 +85,8 @@ const base = {
                 // in much lower dependencies.
                 babelrc: false,
                 plugins: [
+                    // three.js uses static class blocks, which this webpack can't parse yet
+                    '@babel/plugin-transform-class-static-block',
                     ['react-intl', {
                         messagesDir: './translations/messages/'
                     }]],

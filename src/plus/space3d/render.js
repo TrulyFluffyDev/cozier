@@ -1,0 +1,482 @@
+/**
+ * three.js side of the 3D space: one shared world scene that mirrors the objects' data every
+ * frame, the game view (drawn behind the 2D stage so 2D sprites become the HUD) and any editor
+ * views that register themselves.
+ */
+import * as THREE from 'three';
+
+import {
+    findObject, fx, getSpace, getWorld, objectTargets, rt, setPicker
+} from './state';
+
+const LAYER_EDITOR = 1;
+
+const geometries = {};
+const geometry = shape => {
+    if (geometries[shape]) return geometries[shape];
+    let g;
+    switch (shape) {
+    case 'sphere': g = new THREE.SphereGeometry(50, 40, 20); break;
+    case 'cylinder': g = new THREE.CylinderGeometry(50, 50, 100, 40); break;
+    case 'cone': g = new THREE.ConeGeometry(50, 100, 40); break;
+    case 'capsule': g = new THREE.CapsuleGeometry(40, 20, 8, 24); break;
+    case 'plane': g = new THREE.PlaneGeometry(100, 100).rotateX(-Math.PI / 2); break;
+    case 'torus': g = new THREE.TorusGeometry(36, 14, 20, 48); break;
+    case 'wedge': {
+        const s = new THREE.Shape();
+        s.moveTo(-50, -50);
+        s.lineTo(50, -50);
+        s.lineTo(-50, 50);
+        s.closePath();
+        g = new THREE.ExtrudeGeometry(s, {depth: 100, bevelEnabled: false});
+        g.translate(0, 0, -50);
+        g.rotateY(-Math.PI / 2);
+        g.computeVertexNormals();
+        break;
+    }
+    default: g = new THREE.BoxGeometry(100, 100, 100);
+    }
+    geometries[shape] = g;
+    return g;
+};
+
+let toonRamp = null;
+const toonGradient = () => {
+    if (!toonRamp) {
+        toonRamp = new THREE.DataTexture(new Uint8Array([90, 90, 90, 255, 180, 180, 180, 255, 255, 255, 255, 255]),
+            3, 1, THREE.RGBAFormat);
+        toonRamp.minFilter = THREE.NearestFilter;
+        toonRamp.magFilter = THREE.NearestFilter;
+        toonRamp.needsUpdate = true;
+    }
+    return toonRamp;
+};
+
+const makeMaterial = (kind, color, opacity) => {
+    const c = new THREE.Color(color);
+    const transparent = opacity < 100 || kind === 'glass';
+    const base = {color: c,
+        transparent,
+        opacity: kind === 'glass' ? Math.min(opacity, 100) / 100 * 0.45 :
+            opacity / 100};
+    switch (kind) {
+    case 'toon': return new THREE.MeshToonMaterial(Object.assign(base, {gradientMap: toonGradient()}));
+    case 'shiny': return new THREE.MeshPhysicalMaterial(Object.assign(base, {roughness: 0.35,
+        clearcoat: 1,
+        clearcoatRoughness: 0.15}));
+    case 'metal': return new THREE.MeshStandardMaterial(Object.assign(base, {roughness: 0.28, metalness: 0.95}));
+    case 'glow': return new THREE.MeshStandardMaterial(Object.assign(base, {emissive: c,
+        emissiveIntensity: 1.4,
+        roughness: 0.6}));
+    case 'glass': return new THREE.MeshPhysicalMaterial(Object.assign(base, {roughness: 0.05,
+        metalness: 0,
+        clearcoat: 1,
+        depthWrite: false}));
+    default: return new THREE.MeshStandardMaterial(Object.assign(base, {roughness: 0.82, metalness: 0}));
+    }
+};
+
+const rad = d => d * Math.PI / 180;
+
+/** Gradient sky as a small cube texture (used for the background and for reflections). */
+const skyTexture = (top, bottom, ground) => {
+    const size = 64;
+    const face = kind => {
+        const cv = document.createElement('canvas');
+        cv.width = size;
+        cv.height = size;
+        const ctx = cv.getContext('2d');
+        if (kind === 'side') {
+            const grad = ctx.createLinearGradient(0, 0, 0, size);
+            grad.addColorStop(0, top);
+            grad.addColorStop(0.5, bottom);
+            grad.addColorStop(0.5, ground);
+            grad.addColorStop(1, ground);
+            ctx.fillStyle = grad;
+        } else {
+            ctx.fillStyle = kind === 'top' ? top : ground;
+        }
+        ctx.fillRect(0, 0, size, size);
+        return cv;
+    };
+    const tex = new THREE.CubeTexture([face('side'), face('side'), face('top'), face('bottom'), face('side'),
+        face('side')]);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+};
+
+/** Shade the sky by the time of day: 1 at noon, ~0.15 at night. */
+const daylight = time => {
+    const t = ((time % 24) + 24) % 24;
+    const s = Math.sin((t - 6) / 12 * Math.PI);
+    return Math.max(0.12, Math.min(1, (s * 1.3) + 0.15));
+};
+
+const mix = (a, b, k) => new THREE.Color(a).lerp(new THREE.Color(b), k);
+
+class World {
+    constructor () {
+        this.scene = new THREE.Scene();
+        this.meshes = new Map(); // target -> {mesh, look}
+        this.hemi = new THREE.HemisphereLight(0xffffff, 0x8a7a66, 1);
+        this.scene.add(this.hemi);
+        this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
+        this.sun.castShadow = true;
+        this.sun.shadow.mapSize.set(2048, 2048);
+        this.sun.shadow.bias = -0.0004;
+        this.sun.shadow.normalBias = 1.5;
+        const sc = this.sun.shadow.camera;
+        sc.left = -1400;
+        sc.right = 1400;
+        sc.top = 1400;
+        sc.bottom = -1400;
+        sc.near = 10;
+        sc.far = 6000;
+        this.scene.add(this.sun);
+        this.scene.add(this.sun.target);
+        this.skyKey = '';
+        this.focus = new THREE.Vector3();
+    }
+
+    applyWorld () {
+        const w = getWorld();
+        const light = daylight(w.time);
+        const night = '#0d1630';
+        const dusk = Math.max(0, 1 - (Math.abs(Math.sin((w.time - 6) / 12 * Math.PI)) * 3));
+        const skyTop = mix(night, w.sky, light);
+        const horizon = mix(mix(night, w.horizon, light), '#ffb37a', dusk * 0.6);
+        const ground = mix(horizon, '#6d6a62', 0.55);
+        const key = `${skyTop.getHexString()}|${horizon.getHexString()}`;
+        if (key !== this.skyKey) {
+            this.skyKey = key;
+            if (this.scene.background) this.scene.background.dispose();
+            const tex = skyTexture(`#${skyTop.getHexString()}`, `#${horizon.getHexString()}`,
+                `#${ground.getHexString()}`);
+            this.scene.background = tex;
+            this.scene.environment = tex;
+        }
+        this.scene.environmentIntensity = 0.35 + (0.4 * light);
+        this.hemi.color.copy(mix(night, w.sky, light)).lerp(new THREE.Color('#ffffff'), 0.5);
+        this.hemi.groundColor.copy(ground);
+        this.hemi.intensity = (w.ambient / 100) * (0.35 + (0.9 * light));
+        // Sun moves east to west through the day
+        const a = (w.time - 6) / 12 * Math.PI;
+        const dir = new THREE.Vector3(Math.cos(a) * 0.8, Math.max(0.15, Math.sin(a)), 0.45).normalize();
+        this.sun.position.copy(this.focus).addScaledVector(dir, 2500);
+        this.sun.target.position.copy(this.focus);
+        this.sun.intensity = (w.sun / 100) * 2.4 * Math.max(0.05, Math.sin(a) > 0 ? light : 0.05);
+        this.sun.color.copy(mix('#ffffff', '#ffb070', dusk * 0.8));
+        this.sun.castShadow = !!w.shadows;
+        if (w.fog) {
+            if (!this.scene.fog) this.scene.fog = new THREE.Fog(horizon, 100, 1000);
+            this.scene.fog.color.copy(horizon);
+            this.scene.fog.near = w.fogDistance * 0.3;
+            this.scene.fog.far = w.fogDistance;
+        } else {
+            this.scene.fog = null;
+        }
+    }
+
+    sync (runtime) {
+        const seen = new Set();
+        objectTargets(runtime).forEach(t => {
+            const o = t.cozier3d;
+            seen.add(t);
+            let entry = this.meshes.get(t);
+            const look = `${o.shape}|${o.material}|${o.color}|${o.opacity}`;
+            if (!entry) {
+                const mesh = new THREE.Mesh(geometry(o.shape), makeMaterial(o.material, o.color, o.opacity));
+                mesh.userData.target = t;
+                this.scene.add(mesh);
+                entry = {mesh, look};
+                this.meshes.set(t, entry);
+            } else if (entry.look !== look) {
+                entry.mesh.geometry = geometry(o.shape);
+                entry.mesh.material.dispose();
+                entry.mesh.material = makeMaterial(o.material, o.color, o.opacity);
+                entry.look = look;
+            }
+            const m = entry.mesh;
+            m.position.set(o.x, o.y, o.z);
+            m.rotation.set(rad(o.pitch), -rad(o.yaw), -rad(o.roll), 'YXZ');
+            m.scale.set(Math.max(0.0001, o.sx / 100), Math.max(0.0001, o.sy / 100), Math.max(0.0001, o.sz / 100));
+            m.visible = t.visible && o.opacity > 0;
+            m.castShadow = o.shadow && o.material !== 'glass' && o.material !== 'glow';
+            m.receiveShadow = true;
+        });
+        this.meshes.forEach((entry, t) => {
+            if (!seen.has(t)) {
+                this.scene.remove(entry.mesh);
+                entry.mesh.material.dispose();
+                this.meshes.delete(t);
+            }
+        });
+        this.applyWorld();
+    }
+
+    meshList () {
+        return Array.from(this.meshes.values()).map(e => e.mesh)
+            .filter(m => m.visible);
+    }
+}
+
+let world = null;
+let vmRef = null;
+const views = new Set();
+
+const getWorldScene = () => world;
+
+/** Find what is under a point given in normalized device coordinates. */
+const pickWith = (camera, ndcX, ndcY, meshes) => {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+    const hits = ray.intersectObjects(meshes, false);
+    if (hits.length) {
+        const p = hits[0].point;
+        return {target: hits[0].object.userData.target, point: [p.x, p.y, p.z], mesh: hits[0].object};
+    }
+    const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const p = new THREE.Vector3();
+    if (ray.ray.intersectPlane(ground, p)) return {target: null, point: [p.x, p.y, p.z]};
+    return null;
+};
+
+/* ---------- Game view: drawn behind the 2D stage ---------- */
+
+class GameView {
+    constructor (vm) {
+        this.vm = vm;
+        this.canvas = document.createElement('canvas');
+        this.canvas.className = 'cozier-game-3d';
+        this.labels = document.createElement('div');
+        this.labels.className = 'cozier-game-labels';
+        this.renderer = new THREE.WebGLRenderer({canvas: this.canvas,
+            antialias: true,
+            alpha: false,
+            powerPreference: 'high-performance'});
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.05;
+        this.camera = new THREE.PerspectiveCamera(60, 4 / 3, 2, 40000);
+        this.camera.position.set(0, 300, 700);
+        this.labelEls = new Map();
+        this.lastTime = performance.now();
+        this.canvas.addEventListener('contextmenu', e => e.preventDefault());
+        setPicker((sx, sy) => {
+            const w = vm.runtime.stageWidth || 480;
+            const h = vm.runtime.stageHeight || 360;
+            return pickWith(this.camera, sx / (w / 2), sy / (h / 2), world.meshList());
+        });
+        // Clicking a 3D object runs its "when this sprite clicked" scripts
+        this.onMouseDown = e => {
+            const stageCanvas = vm.renderer && vm.renderer.canvas;
+            if (!stageCanvas || e.target !== stageCanvas || getSpace() !== '3d') return;
+            const r = stageCanvas.getBoundingClientRect();
+            const nx = (((e.clientX - r.left) / r.width) * 2) - 1;
+            const ny = -((((e.clientY - r.top) / r.height) * 2) - 1);
+            // 2D sprites on top win
+            const hud = vm.renderer.pick(e.clientX - r.left, e.clientY - r.top);
+            const hudTarget = hud !== null && vm.runtime.getTargetByDrawableId(hud);
+            if (hudTarget && !hudTarget.isStage) return;
+            const hit = pickWith(this.camera, nx, ny, world.meshList());
+            if (hit && hit.target) {
+                vm.runtime.startHats('event_whenthisspriteclicked', null, hit.target);
+            }
+        };
+        document.addEventListener('mousedown', this.onMouseDown, true);
+    }
+
+    attach () {
+        const stageCanvas = this.vm.renderer && this.vm.renderer.canvas;
+        const parent = stageCanvas && stageCanvas.parentElement;
+        if (!parent) return false;
+        if (this.canvas.parentElement !== parent || this.canvas.nextSibling !== this.labels ||
+            this.labels.nextSibling !== stageCanvas) {
+            parent.insertBefore(this.canvas, stageCanvas);
+            parent.insertBefore(this.labels, stageCanvas);
+        }
+        const w = stageCanvas.clientWidth;
+        const h = stageCanvas.clientHeight;
+        if (!w || !h) return false;
+        const style = `${w}px`;
+        if (this.canvas.style.width !== style || this.canvas.style.height !== `${h}px`) {
+            this.canvas.style.width = style;
+            this.canvas.style.height = `${h}px`;
+            this.labels.style.width = style;
+            this.labels.style.height = `${h}px`;
+        }
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (this.canvas.width !== Math.round(w * dpr) || this.canvas.height !== Math.round(h * dpr)) {
+            this.renderer.setPixelRatio(dpr);
+            this.renderer.setSize(w, h, false);
+            this.camera.aspect = w / h;
+            this.camera.updateProjectionMatrix();
+        }
+        return true;
+    }
+
+    updateCamera (dt) {
+        const cam = getWorld().camera;
+        const c = this.camera;
+        const target = cam.target ? findObject(this.vm.runtime, cam.target) : null;
+        const o = target && target.cozier3d;
+        const desired = new THREE.Vector3();
+        const look = new THREE.Vector3();
+        let mode = cam.mode;
+        if (!o && mode !== 'free') mode = 'free';
+        if (mode === 'eyes') {
+            desired.set(o.x, o.y + (o.sy * 0.35), o.z);
+            c.position.copy(desired);
+            c.rotation.set(rad(o.pitch), -rad(o.yaw), 0, 'YXZ');
+        } else if (mode === 'free') {
+            desired.set(cam.x, cam.y, cam.z);
+            const k = 1 - Math.pow(Math.min(0.97, cam.smooth / 100) * 0.9, dt * 30);
+            c.position.lerp(desired, Math.min(1, k * 1.5));
+            c.rotation.set(rad(cam.pitch), -rad(cam.yaw), 0, 'YXZ');
+        } else {
+            look.set(o.x, o.y + (o.sy * 0.2), o.z);
+            const a = rad(cam.angle);
+            const y = rad(cam.yaw);
+            desired.set(
+                look.x - (Math.sin(y) * Math.cos(a) * cam.distance),
+                look.y + (Math.sin(a) * cam.distance),
+                look.z + (Math.cos(y) * Math.cos(a) * cam.distance)
+            );
+            const k = 1 - Math.pow(Math.min(0.97, cam.smooth / 100) * 0.9, dt * 30);
+            c.position.lerp(desired, Math.min(1, k * 1.5));
+            if (c.position.distanceTo(desired) > cam.distance * 3) c.position.copy(desired);
+            c.lookAt(look);
+            world.focus.copy(look);
+        }
+        if (mode !== 'follow' && mode !== 'top-down') world.focus.copy(c.position);
+        if (mode !== 'free') {
+            cam.x = Math.round(c.position.x);
+            cam.y = Math.round(c.position.y);
+            cam.z = Math.round(c.position.z);
+        }
+        if (fx.shake && performance.now() < fx.shakeUntil) {
+            c.position.x += (Math.random() - 0.5) * fx.shake * 2;
+            c.position.y += (Math.random() - 0.5) * fx.shake * 2;
+        }
+        if (c.fov !== cam.fov) {
+            c.fov = cam.fov;
+            c.updateProjectionMatrix();
+        }
+    }
+
+    updateLabels () {
+        const w = this.labels.clientWidth;
+        const h = this.labels.clientHeight;
+        const live = new Set();
+        const v = new THREE.Vector3();
+        objectTargets(this.vm.runtime).forEach(t => {
+            const r = t.cozier3dRt;
+            if (!r || !t.visible || (!r.label && !r.tag && !r.bar)) return;
+            const o = t.cozier3d;
+            v.set(o.x, o.y + (Math.abs(o.sy) / 2) + 12, o.z).project(this.camera);
+            if (v.z > 1) return;
+            live.add(t.id);
+            let el = this.labelEls.get(t.id);
+            if (!el) {
+                el = document.createElement('div');
+                el.className = 'cozier-label';
+                el.innerHTML = '<div class="cozier-label-bubble"></div><div class="cozier-label-tag"></div>' +
+                    '<div class="cozier-label-bar"><i></i></div>';
+                this.labels.appendChild(el);
+                this.labelEls.set(t.id, el);
+            }
+            const [bubble, tag, bar] = el.children;
+            bubble.style.display = r.label ? '' : 'none';
+            if (r.label && bubble.textContent !== r.label.text) bubble.textContent = r.label.text;
+            bubble.classList.toggle('cozier-label-think', !!(r.label && r.label.kind === 'think'));
+            tag.style.display = r.tag ? '' : 'none';
+            if (r.tag && tag.textContent !== r.tag) tag.textContent = r.tag;
+            bar.style.display = r.bar ? '' : 'none';
+            if (r.bar) {
+                bar.firstChild.style.width = `${Math.round(r.bar.value * 100)}%`;
+                bar.firstChild.style.background = r.bar.color;
+            }
+            el.style.transform = `translate(${((v.x + 1) / 2 * w).toFixed(1)}px, ${((1 - v.y) / 2 * h).toFixed(1)}px)`;
+        });
+        this.labelEls.forEach((el, id) => {
+            if (!live.has(id)) {
+                el.remove();
+                this.labelEls.delete(id);
+            }
+        });
+    }
+
+    render (dt) {
+        if (!this.attach()) return;
+        this.updateCamera(dt);
+        this.renderer.render(world.scene, this.camera);
+        this.updateLabels();
+    }
+
+    detach () {
+        this.canvas.remove();
+        this.labels.remove();
+    }
+}
+
+let game = null;
+let lastFrame = 0;
+
+const frame = () => {
+    requestAnimationFrame(frame);
+    if (getSpace() !== '3d' || !vmRef) return;
+    const now = performance.now();
+    const dt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 1 / 60;
+    lastFrame = now;
+    world.sync(vmRef.runtime);
+    game.render(dt);
+    views.forEach(view => view.render(dt));
+};
+
+/** Show or hide the 2D stage's backdrop so the world can be seen behind it. */
+const applySpace = () => {
+    const is3d = getSpace() === '3d';
+    document.documentElement.classList.toggle('cozier-space-3d', is3d);
+    if (vmRef && vmRef.renderer) {
+        vmRef.renderer.setBackgroundColor(1, 1, 1, is3d ? 0 : 1);
+        vmRef.renderer.dirty = true;
+        if (vmRef.runtime.requestRedraw) vmRef.runtime.requestRedraw();
+    }
+    if (!is3d && game) game.detach();
+};
+
+/**
+ * Start the 3D renderer (idempotent).
+ * @param {VirtualMachine} vm the VM
+ * @param {Function} subscribe state subscribe function
+ */
+const start = (vm, subscribe) => {
+    if (vmRef) return;
+    vmRef = vm;
+    world = new World();
+    game = new GameView(vm);
+    applySpace();
+    subscribe(applySpace);
+    vm.runtime.on('PROJECT_LOADED', applySpace);
+    requestAnimationFrame(frame);
+};
+
+const addView = view => {
+    views.add(view);
+    return () => views.delete(view);
+};
+
+const getGameCamera = () => game && game.camera;
+
+export {
+    THREE,
+    LAYER_EDITOR,
+    start,
+    addView,
+    getWorldScene,
+    getGameCamera,
+    pickWith,
+    rt
+};
