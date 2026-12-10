@@ -1,16 +1,20 @@
 /**
- * 3D models for objects. A model is a list of parts: simple shapes you place, color and size, and
- * meshes imported from .glb / .gltf / .obj files (kept inside the project as .glb data).
+ * 3D models for objects. A model is a list of parts: simple shapes you place, color and size, meshes you
+ * edit point by point ("poly", see poly.js), and meshes imported from .glb / .gltf / .obj files (kept
+ * inside the project as .glb data).
  *
  * Stored on the object as `model = {rev, parts: [...], size: [w, h, d], center: [x, y, z]}`.
- * Units match the world: 100 = one cube. `size`/`center` are the model's bounds, used for physics.
+ * Units match the world: 100 = one cube. `center` is the middle of the model's bounds: the object's position.
  */
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/examples/jsm/exporters/GLTFExporter.js';
 import {OBJLoader} from 'three/examples/jsm/loaders/OBJLoader.js';
 
+import {fromTriangles, primitive, toTriangles} from './poly';
+
 const MAX_IMPORT = 12 * 1024 * 1024;
+const MAX_EDIT = 6000; // triangles of an imported mesh that can be edited, and that physics follows exactly
 
 let nextId = 1;
 const partId = () => `p${Date.now().toString(36)}${(nextId++).toString(36)}`;
@@ -97,6 +101,34 @@ const meshOf = (part, onLoaded) => {
     return entry.scene;
 };
 
+/** Drawable geometry of a polygon mesh. `userData.face` tells which face each triangle belongs to. */
+const meshGeometry = (mesh, smooth) => {
+    const t = toTriangles(mesh, smooth);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(t.position, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(t.normal, 3));
+    g.userData.face = t.face;
+    return g;
+};
+
+/** Triangle corners of a loaded scene, sized and centered like the part that shows it. */
+const trianglesOf = (scene, fit, offset) => {
+    const out = [];
+    const v = new THREE.Vector3();
+    scene.updateMatrixWorld(true);
+    scene.traverse(o => {
+        if (!o.isMesh || !o.geometry.attributes.position) return;
+        const at = o.geometry.attributes.position;
+        const index = o.geometry.index;
+        const n = index ? index.count : at.count;
+        for (let i = 0; i < n; i++) {
+            v.fromBufferAttribute(at, index ? index.getX(i) : i).applyMatrix4(o.matrixWorld);
+            out.push((v.x - offset[0]) * fit, (v.y - offset[1]) * fit, (v.z - offset[2]) * fit);
+        }
+    });
+    return out;
+};
+
 const rad = d => d * Math.PI / 180;
 
 const placePart = (obj, part) => {
@@ -126,6 +158,16 @@ const buildPart = (part, lib, onLoaded) => {
             inner.position.set(-off[0] * fit, -off[1] * fit, -off[2] * fit);
             obj.add(inner);
         }
+    } else if (part.kind === 'poly') {
+        const material = lib.makeMaterial(part.material, part.color, 100);
+        material.side = THREE.DoubleSide;
+        material.shadowSide = THREE.DoubleSide;
+        material.polygonOffset = true;
+        material.polygonOffsetFactor = 1;
+        material.polygonOffsetUnits = 1;
+        obj = new THREE.Mesh(meshGeometry(part.mesh, part.smooth), material);
+        obj.castShadow = part.material !== 'glass' && part.material !== 'glow';
+        obj.receiveShadow = true;
     } else {
         obj = new THREE.Mesh(lib.geometry(part.shape), lib.makeMaterial(part.material, part.color, 100));
         obj.castShadow = part.material !== 'glass' && part.material !== 'glow';
@@ -158,6 +200,7 @@ const disposeModel = group => {
     group.traverse(o => {
         if (o.isMesh && o.userData.partId === undefined) return; // imported mesh internals
         if (o.isMesh && o.material && o.material.dispose) o.material.dispose();
+        if (o.isMesh && o.geometry.userData.face) o.geometry.dispose();
     });
 };
 
@@ -167,7 +210,7 @@ const disposeModel = group => {
  * @return {{size: number[], center: number[]}} bounds
  */
 const measure = partsGroup => {
-    const box = new THREE.Box3().setFromObject(partsGroup);
+    const box = new THREE.Box3().setFromObject(partsGroup, true);
     if (box.isEmpty()) return {size: [100, 100, 100], center: [0, 0, 0]};
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
@@ -176,6 +219,46 @@ const measure = partsGroup => {
         size: [r(Math.max(1, size.x)), r(Math.max(1, size.y)), r(Math.max(1, size.z))],
         center: [r(center.x), r(center.y), r(center.z)]
     };
+};
+
+/**
+ * The same part as a mesh you can edit point by point.
+ * @param {object} part a shape or imported part
+ * @return {object} the new part (throws when it has too much detail, or is still loading)
+ */
+const toPoly = part => {
+    if (part.kind === 'poly') return part;
+    const common = {id: part.id,
+        kind: 'poly',
+        name: part.name,
+        x: part.x,
+        y: part.y,
+        z: part.z,
+        yaw: part.yaw,
+        pitch: part.pitch,
+        roll: part.roll,
+        sx: part.sx,
+        sy: part.sy,
+        sz: part.sz};
+    if (part.kind !== 'mesh') {
+        return Object.assign(common, {color: part.color,
+            material: part.material,
+            smooth: ['sphere', 'capsule', 'torus'].includes(part.shape),
+            mesh: primitive(part.shape)});
+    }
+    const scene = meshOf(part);
+    if (!scene) throw new Error('That model is still loading. Try again in a moment.');
+    const tris = trianglesOf(scene, part.fit || 1, part.offset || [0, 0, 0]);
+    if (tris.length / 9 > MAX_EDIT) {
+        throw new Error(`That model has ${Math.round(tris.length / 9)} triangles. Up to ${MAX_EDIT} can be edited.`);
+    }
+    let color = '#c8cdd6';
+    scene.traverse(o => {
+        if (o.isMesh && o.material && o.material.color && color === '#c8cdd6') {
+            color = `#${o.material.color.getHexString()}`;
+        }
+    });
+    return Object.assign(common, {color, material: 'soft', smooth: false, mesh: fromTriangles(tris)});
 };
 
 /* ---------- Files ---------- */
@@ -213,11 +296,16 @@ const importModelFile = async file => {
     const size = box.isEmpty() ? new THREE.Vector3(1, 1, 1) : box.getSize(new THREE.Vector3());
     const center = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
     const biggest = Math.max(size.x, size.y, size.z) || 1;
+    // What physics collides with: the model's own surface, or just its outside when it's very detailed
+    const tris = trianglesOf(scene, 100 / biggest, [center.x, center.y, center.z]);
+    const hull = fromTriangles(tris);
+    if (tris.length / 9 > MAX_EDIT) hull.f = [];
     return {
         id: partId(),
         kind: 'mesh',
         name: file.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Model',
         data,
+        hull,
         fit: 100 / biggest,
         offset: [center.x, center.y, center.z],
         x: 0,
@@ -251,6 +339,8 @@ export {
     importModelFile,
     makePart,
     measure,
+    meshGeometry,
     modelFromObject,
-    placePart
+    placePart,
+    toPoly
 };

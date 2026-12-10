@@ -1,8 +1,7 @@
 /**
- * The 3D editor. Laid out like a game engine around the usual Scratch tabs:
- * Scene tree and Add panel on the left, the Scene view (or Code / Looks / Sounds / Particles) in the
- * middle, the Inspector on the right and Output along the bottom. The game itself runs in the
- * floating Game window (the stage, with the world behind it and 2D sprites on top as the HUD).
+ * The 3D editor: Scene tree on the left, the Scene view (or Game / Code / Model / Sounds / Particles) in the
+ * middle, the selected thing's settings on the right and a one-line Output at the bottom. The Game view is
+ * the stage itself, with the world behind it and 2D sprites on top as the HUD.
  *
  * Every piece is a direct child of the editor grid, so the Scratch tabs (and the blocks
  * workspace inside them) stay mounted exactly where they were.
@@ -13,19 +12,26 @@ import React, {useEffect, useRef, useState} from 'react';
 import {connect} from 'react-redux';
 
 import Icon from './icons.jsx';
+import Menu from './menu.jsx';
 import {NumberField, Row, Slider, Toggle, Select, Section} from './fields.jsx';
 import EditorView from './editor-view';
 import {start as startRenderer} from './render';
-import Tour, {shouldShowTour} from './tour.jsx';
 import Splitters from './splitters.jsx';
 import ModelView from './model-view.jsx';
-import {importModelFile} from './model';
+import {hasModel, importModelFile} from './model';
+import {colliderOf} from './collide';
+import {PINS, editHud, isPinned, pinTo} from './hud';
 import downloadBlob from '../../lib/download-blob';
 import {
-    BODIES, CAMERA_MODES, MATERIALS, PREFABS, SHAPES, addHudSprite, addObject, addPrefab, clearLog, getLog,
-    getSpace, getVersion, getWorld, isPlaying, makeObject, print, setSpace, subscribe, touch, updateObject,
-    updateWorld
+    BODIES, CAMERA_MODES, HITBOX_SHAPES, MATERIALS, PREFABS, SHAPES, addHudSprite, addObject, addPrefab, clearLog,
+    getLog, getShowHitboxes, getSpace, getVersion, getWorld, isPlaying, makeObject, normalizeHitbox, print,
+    setShowHitboxes, setSpace, subscribe, touch, updateObject, updateWorld
 } from './state';
+import {setState, usePlusState} from '../store';
+import {activateTab} from '../../reducers/editor-tab';
+import {openSpriteLibrary} from '../../reducers/modals';
+import {setFullScreen} from '../../reducers/mode';
+import styles from './engine.css';
 
 /* ---------- Object files ---------- */
 
@@ -58,39 +64,6 @@ const importFile = async (vm, file) => {
     }
 };
 
-const ImportButton = ({vm}) => {
-    const ref = useRef(null);
-    return (
-        <React.Fragment>
-            <button
-                className={styles.headButton}
-                title="Import an object (.sprite3) or a 3D model (.glb, .gltf, .obj)"
-                onClick={() => ref.current.click()}
-            >{'Import'}</button>
-            <input
-                ref={ref}
-                type="file"
-                accept=".sprite3,.sprite2,.glb,.gltf,.obj"
-                multiple
-                hidden
-                onChange={e => {
-                    Array.from(e.target.files).forEach(file => importFile(vm, file));
-                    e.target.value = '';
-                }}
-            />
-        </React.Fragment>
-    );
-};
-
-ImportButton.propTypes = {
-    vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
-};
-import {setState, usePlusState} from '../store';
-import {activateTab} from '../../reducers/editor-tab';
-import {openSpriteLibrary} from '../../reducers/modals';
-import {setFullScreen} from '../../reducers/mode';
-import styles from './engine.css';
-
 const useStore = () => {
     const [, set] = useState(0);
     useEffect(() => subscribe(() => set(getVersion())), []);
@@ -106,8 +79,14 @@ const useTick = ms => {
     }, [ms]);
 };
 
-const SHAPE_LABELS = {box: 'Cube', sphere: 'Sphere', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule',
-    plane: 'Plane', torus: 'Ring', wedge: 'Ramp'};
+const SHAPE_LABELS = {box: 'Cube',
+    sphere: 'Sphere',
+    cylinder: 'Cylinder',
+    cone: 'Cone',
+    capsule: 'Capsule',
+    plane: 'Plane',
+    torus: 'Ring',
+    wedge: 'Ramp'};
 const MATERIAL_LABELS = {soft: 'Soft', toon: 'Toon', shiny: 'Shiny', metal: 'Metal', glow: 'Glow', glass: 'Glass'};
 const BODY_LABELS = {
     none: ['No physics', 'Just there to look at. Nothing touches it.'],
@@ -116,31 +95,36 @@ const BODY_LABELS = {
     character: ['Character', 'Falls and walks into walls. Move it with blocks.'],
     zone: ['Zone', 'Blocks nothing, but knows when things touch it.']
 };
-const CAMERA_LABELS = {'follow': 'Follow behind', 'top-down': 'Look down at', 'eyes': 'First person',
+const CAMERA_LABELS = {'follow': 'Follow behind',
+    'top-down': 'Look down at',
+    'eyes': 'First person',
     'free': 'Free'};
-const PREFAB_ICONS = {player: 'person', coin: 'coin', wall: 'wall', platform: 'platform', ramp: 'wedge',
+const PREFAB_ICONS = {player: 'person',
+    coin: 'coin',
+    wall: 'wall',
+    platform: 'platform',
+    ramp: 'wedge',
     zone: 'zone'};
 
 const VIEWS = [
-    {id: 'scene', label: 'Scene', icon: 'box'},
-    {id: 'game', label: 'Game', icon: 'play'},
-    {id: 0, label: 'Code', icon: 'code'},
-    {id: 1, label: 'Looks', icon: 'sprite'},
-    {id: 2, label: 'Sounds', icon: 'sound'},
-    {id: 3, label: 'Particles', icon: 'sparkle'}
+    {id: 'scene', label: 'Scene'},
+    {id: 'game', label: 'Game'},
+    {id: 0, label: 'Code'},
+    {id: 1, label: 'Looks'},
+    {id: 2, label: 'Sounds'},
+    {id: 3, label: 'Particles'}
 ];
 
 const round = v => Math.round(v * 100) / 100;
 
 /* ---------- Scene tree ---------- */
 
-const TreeItem = ({icon, name, selected, depth = 0, visible, onSelect, onRename, onToggle, onCode, onDelete,
+const TreeItem = ({icon, name, selected, visible, onSelect, onRename, onToggle, onCode, onDelete,
     hasCode}) => {
     const [editing, setEditing] = useState(false);
     return (
         <div
             className={classNames(styles.item, {[styles.itemSelected]: selected})}
-            style={{paddingLeft: `${0.5 + (depth * 0.875)}rem`}}
             onClick={onSelect}
             onDoubleClick={() => onRename && setEditing(true)}
         >
@@ -151,7 +135,7 @@ const TreeItem = ({icon, name, selected, depth = 0, visible, onSelect, onRename,
             {editing ? (
                 <input
                     className={styles.itemInput}
-                    autoFocus // eslint-disable-line jsx-a11y/no-autofocus
+                    autoFocus
                     defaultValue={name}
                     onBlur={e => {
                         setEditing(false);
@@ -200,7 +184,6 @@ const TreeItem = ({icon, name, selected, depth = 0, visible, onSelect, onRename,
 };
 
 TreeItem.propTypes = {
-    depth: PropTypes.number,
     hasCode: PropTypes.bool,
     icon: PropTypes.string,
     name: PropTypes.string,
@@ -215,34 +198,44 @@ TreeItem.propTypes = {
 
 const hasScripts = t => Object.values(t.blocks._blocks).some(b => b.topLevel && !b.shadow);
 
-const SceneDock = ({vm, focus, onOpenCode, onOpenLibrary, viewRef}) => {
+/** Pick something. 2D sprites only show in the Game view and objects in the Scene view, so go there. */
+const selectTarget = (vm, t, view, focus = null) => {
+    vm.setEditingTarget(t.id);
+    const next = {engineFocus: focus};
+    if (!isPlaying()) {
+        if (!t.isStage && !t.cozier3d && (view === 'scene' || view === 'model')) next.engineView = 'game';
+        if ((t.isStage || t.cozier3d) && view === 'game') next.engineView = 'scene';
+    }
+    setState(next);
+};
+
+const FILTER_FROM = 12; // show the search box once there are this many sprites
+
+const SceneDock = ({vm, focus, view, onOpenCode, onOpenLibrary, onOpenLooks, viewRef}) => {
     const [filter, setFilter] = useState('');
+    const fileRef = useRef(null);
     const stage = vm.runtime.getTargetForStage();
     const editing = vm.editingTarget;
     const sprites = vm.runtime.targets.filter(t => t.isOriginal && !t.isStage);
-    const match = t => !filter || t.sprite.name.toLowerCase().includes(filter.toLowerCase());
+    const searching = sprites.length >= FILTER_FROM;
+    const match = t => !searching || t.sprite.name.toLowerCase().includes(filter.toLowerCase());
     const objects = sprites.filter(t => t.cozier3d && match(t));
     const hud = sprites.filter(t => !t.cozier3d && match(t));
-    const select = (t, f = null) => {
-        vm.setEditingTarget(t.id);
-        setState({engineFocus: f});
-    };
     const item = t => (
         <TreeItem
             key={t.id}
-            depth={1}
             hasCode={hasScripts(t)}
-            icon={t.cozier3d ? t.cozier3d.shape : 'sprite'}
+            icon={t.cozier3d ? t.cozier3d.shape : 'hud'}
             name={t.sprite.name}
             selected={editing === t && !focus}
             visible={t.visible}
             onCode={() => {
-                select(t);
+                selectTarget(vm, t, view);
                 onOpenCode();
             }}
             onDelete={() => vm.deleteSprite(t.id)}
             onRename={name => vm.renameSprite(t.id, name)}
-            onSelect={() => select(t)}
+            onSelect={() => selectTarget(vm, t, view)}
             onToggle={() => {
                 t.setVisible(!t.visible);
                 touch();
@@ -256,129 +249,97 @@ const SceneDock = ({vm, focus, onOpenCode, onOpenLibrary, viewRef}) => {
         } else {
             addObject(vm, SHAPE_LABELS[kind], {shape: kind, x: p[0], y: 50, z: p[2]});
         }
+        if (view !== 'scene') setState({engineView: 'scene', engineFocus: null});
     };
-    const dragStart = kind => e => {
+    const addHud = kind => addHudSprite(vm, kind).then(() => {
+        setState({engineView: 'game', engineFocus: null});
+        if (kind === 'paint') onOpenLooks();
+    });
+    const draggable = kind => e => {
         e.dataTransfer.setData('text/x-cozier3d', kind);
         e.dataTransfer.effectAllowed = 'copy';
     };
     return (
-        <div className={styles.left}>
-            <div
-                className={classNames(styles.dock, styles.treeDock)}
-                data-tour="tree"
-            >
-                <div className={styles.dockHead}>
-                    <span className={styles.dockTitle}>{'Scene'}</span>
+        <div
+            className={classNames(styles.dock, styles.left)}
+            data-engine-left
+        >
+            <div className={styles.dockHead}>
+                {searching ? (
                     <input
                         className={styles.filter}
-                        placeholder="Filter"
+                        placeholder="Find"
                         value={filter}
                         onChange={e => setFilter(e.target.value)}
                     />
-                    <ImportButton vm={vm} />
-                </div>
-                <div className={styles.tree}>
-                    {stage ? (
+                ) : <span className={styles.grow} />}
+                <Menu
+                    columns
+                    icon="plus"
+                    title="Add something (click, or drag into the scene)"
+                    items={[
+                        {title: 'Shapes'},
+                        ...SHAPES.map(k => ({label: SHAPE_LABELS[k],
+                            icon: k,
+                            onClick: () => add(k),
+                            drag: draggable(k)})),
+                        {title: 'Ready-made'},
+                        ...Object.keys(PREFABS).map(k => ({label: PREFABS[k].name,
+                            icon: PREFAB_ICONS[k],
+                            hint: PREFABS[k].scripts ? 'Comes with starter code' : '',
+                            onClick: () => add(k),
+                            drag: draggable(k)})),
+                        {title: 'HUD (on top of the game)'},
+                        {label: 'Text', icon: 'text', onClick: () => addHud('text')},
+                        {label: 'Button', icon: 'button', onClick: () => addHud('button')},
+                        {label: 'Bar', icon: 'bar', onClick: () => addHud('bar')},
+                        {label: 'Paint one', icon: 'sprite', onClick: () => addHud('paint')},
+                        {label: 'Library', icon: 'library', onClick: onOpenLibrary},
+                        '-',
+                        {label: 'Import file…',
+                            icon: 'open',
+                            hint: 'An object (.sprite3) or a 3D model (.glb, .gltf, .obj)',
+                            onClick: () => fileRef.current.click()}
+                    ]}
+                />
+                <input
+                    ref={fileRef}
+                    type="file"
+                    accept=".sprite3,.sprite2,.glb,.gltf,.obj"
+                    multiple
+                    hidden
+                    onChange={e => {
+                        Array.from(e.target.files).forEach(file => importFile(vm, file));
+                        e.target.value = '';
+                    }}
+                />
+            </div>
+            <div className={styles.tree}>
+                {stage ? (
+                    <React.Fragment>
                         <TreeItem
                             icon="world"
                             name="World"
                             hasCode={hasScripts(stage)}
                             selected={editing === stage && !focus}
                             onCode={() => {
-                                select(stage);
+                                selectTarget(vm, stage, view);
                                 onOpenCode();
                             }}
-                            onSelect={() => select(stage)}
+                            onSelect={() => selectTarget(vm, stage, view)}
                         />
-                    ) : null}
-                    {stage ? (
                         <TreeItem
-                            depth={1}
                             icon="camera"
                             name="Camera"
                             selected={focus === 'camera'}
-                            onSelect={() => select(stage, 'camera')}
+                            onSelect={() => selectTarget(vm, stage, view, 'camera')}
                         />
-                    ) : null}
-                    <div className={styles.group}>
-                        <span>{'Objects'}</span>
-                        <span className={styles.count}>{objects.length}</span>
-                    </div>
-                    {objects.map(item)}
-                    <div className={styles.group}>
-                        <span>{'HUD (2D)'}</span>
-                        <span className={styles.count}>{hud.length}</span>
-                    </div>
-                    {hud.map(item)}
-                    {!hud.length ? <div className={styles.empty}>{'2D sprites draw on top of the game.'}</div> : null}
-                </div>
-            </div>
-            <div
-                className={classNames(styles.dock, styles.addDock)}
-                data-tour="add"
-            >
-                <div className={styles.dockHead}>
-                    <span className={styles.dockTitle}>{'Add'}</span>
-                    <span className={styles.dockHint}>{'click or drag in'}</span>
-                </div>
-                <div className={styles.addBody}>
-                    <div className={styles.addLabel}>{'Shapes'}</div>
-                    <div className={styles.tiles}>
-                        {SHAPES.map(s => (
-                            <button
-                                key={s}
-                                className={styles.tile}
-                                draggable
-                                title={`Add a ${SHAPE_LABELS[s].toLowerCase()}`}
-                                onClick={() => add(s)}
-                                onDragStart={dragStart(s)}
-                            >
-                                <Icon
-                                    name={s}
-                                    size={20}
-                                />
-                                <span>{SHAPE_LABELS[s]}</span>
-                            </button>
-                        ))}
-                    </div>
-                    <div className={styles.addLabel}>{'Ready-made'}</div>
-                    <div className={styles.tiles}>
-                        {Object.keys(PREFABS).map(k => (
-                            <button
-                                key={k}
-                                className={styles.tile}
-                                draggable
-                                title={PREFABS[k].scripts ? `${PREFABS[k].name}, with starter code` : PREFABS[k].name}
-                                onClick={() => add(k)}
-                                onDragStart={dragStart(k)}
-                            >
-                                <Icon
-                                    name={PREFAB_ICONS[k]}
-                                    size={20}
-                                />
-                                <span>{PREFABS[k].name}</span>
-                                {PREFABS[k].scripts ? <i className={styles.tileDot} /> : null}
-                            </button>
-                        ))}
-                    </div>
-                    <div className={styles.addLabel}>{'HUD'}</div>
-                    <div className={styles.addRow}>
-                        <button
-                            className={styles.button}
-                            onClick={() => addHudSprite(vm)}
-                        >
-                            <Icon name="hud" />
-                            {'Paint a 2D sprite'}
-                        </button>
-                        <button
-                            className={styles.button}
-                            onClick={onOpenLibrary}
-                        >
-                            <Icon name="library" />
-                            {'Library'}
-                        </button>
-                    </div>
-                </div>
+                    </React.Fragment>
+                ) : null}
+                {objects.length ? <i className={styles.menuLine} /> : null}
+                {objects.map(item)}
+                {hud.length ? <i className={styles.menuLine} /> : null}
+                {hud.map(item)}
             </div>
         </div>
     );
@@ -388,13 +349,29 @@ SceneDock.propTypes = {
     focus: PropTypes.string,
     onOpenCode: PropTypes.func,
     onOpenLibrary: PropTypes.func,
+    onOpenLooks: PropTypes.func,
+    view: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
     viewRef: PropTypes.object, // eslint-disable-line react/forbid-prop-types
     vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
 
 /* ---------- Inspector ---------- */
 
-const ObjectInspector = ({vm, target, onOpenCode, onOpenLooks, onOpenModel}) => {
+const HITBOX_LABELS = {box: 'Box', sphere: 'Ball', capsule: 'Capsule', cylinder: 'Cylinder'};
+
+/** A hitbox that wraps the object as it is now. */
+const wrapHitbox = (o, shape) => {
+    const {min, max} = colliderOf(Object.assign({}, o, {hitbox: null, yaw: 0, pitch: 0, roll: 0}));
+    return normalizeHitbox({shape,
+        w: round(max[0] - min[0]),
+        h: round(max[1] - min[1]),
+        d: round(max[2] - min[2]),
+        x: round((max[0] + min[0]) / 2),
+        y: round((max[1] + min[1]) / 2),
+        z: round(-(max[2] + min[2]) / 2)});
+};
+
+const ObjectInspector = ({target}) => {
     const o = target.cozier3d;
     const [linked, setLinked] = useState(false);
     const set = patch => updateObject(target, patch);
@@ -404,6 +381,9 @@ const ObjectInspector = ({vm, target, onOpenCode, onOpenLooks, onOpenModel}) => 
         set({sx: round(o.sx * k), sy: round(o.sy * k), sz: round(o.sz * k)});
     };
     const body = BODY_LABELS[o.body] || BODY_LABELS.solid;
+    const box = o.hitbox;
+    const setBox = patch => set({hitbox: normalizeHitbox(Object.assign({}, box, patch))});
+    const moving = o.body === 'dynamic' || o.body === 'character';
     return (
         <React.Fragment>
             <Section title="Transform">
@@ -438,7 +418,21 @@ const ObjectInspector = ({vm, target, onOpenCode, onOpenLooks, onOpenModel}) => 
                         onChange={v => set({roll: v})}
                     />
                 </Row>
-                <Row label="Size %">
+                <Row
+                    label={(
+                        <button
+                            className={classNames(styles.link, {[styles.linkOn]: linked})}
+                            title={linked ? 'Sizes change together' : 'Change sizes separately'}
+                            onClick={() => setLinked(!linked)}
+                        >
+                            {'Size %'}
+                            <Icon
+                                name="link"
+                                size={12}
+                            />
+                        </button>
+                    )}
+                >
                     {['x', 'y', 'z'].map(a => (
                         <NumberField
                             key={a}
@@ -448,22 +442,17 @@ const ObjectInspector = ({vm, target, onOpenCode, onOpenLooks, onOpenModel}) => 
                             onChange={v => setScale(`s${a}`, v)}
                         />
                     ))}
-                    <button
-                        className={classNames(styles.link, {[styles.linkOn]: linked})}
-                        title={linked ? 'Sizes change together' : 'Change sizes separately'}
-                        onClick={() => setLinked(!linked)}
-                    ><Icon name="link" /></button>
                 </Row>
             </Section>
             <Section title="Look">
-                <Row label="Shape">
+                {hasModel(o) ? null : (<Row label="Shape">
                     <Select
                         value={o.shape}
                         options={SHAPES.map(s => [s, SHAPE_LABELS[s]])}
                         onChange={v => set({shape: v})}
                     />
-                </Row>
-                <Row label="Color">
+                </Row>)}
+                {hasModel(o) ? null : (<Row label="Color">
                     <input
                         className={styles.color}
                         type="color"
@@ -475,7 +464,7 @@ const ObjectInspector = ({vm, target, onOpenCode, onOpenLooks, onOpenModel}) => 
                         options={MATERIALS.map(m => [m, MATERIAL_LABELS[m]])}
                         onChange={v => set({material: v})}
                     />
-                </Row>
+                </Row>)}
                 <Row label="Opacity">
                     <Slider
                         min={0}
@@ -488,7 +477,6 @@ const ObjectInspector = ({vm, target, onOpenCode, onOpenLooks, onOpenModel}) => 
                 <Row label="Shadow">
                     <Toggle
                         value={o.shadow}
-                        label={o.shadow ? 'Casts a shadow' : 'No shadow'}
                         onChange={v => set({shadow: v})}
                     />
                 </Row>
@@ -504,66 +492,83 @@ const ObjectInspector = ({vm, target, onOpenCode, onOpenLooks, onOpenModel}) => 
                         onChange={v => set({body: v})}
                     />
                 </Row>
-                {o.body === 'dynamic' || o.body === 'character' ? (
+                {moving || o.body === 'solid' ? (
+                    <Row
+                        label="Bounce"
+                        hint={moving ? 'How much it bounces off things' : 'Works like a trampoline'}
+                    >
+                        <Slider
+                            min={0}
+                            max={100}
+                            value={o.bounce}
+                            format={v => `${v}%`}
+                            onChange={v => set({bounce: v})}
+                        />
+                    </Row>
+                ) : null}
+                {moving || o.body === 'solid' ? (
+                    <Row label="Friction">
+                        <Slider
+                            min={0}
+                            max={100}
+                            value={o.friction}
+                            format={v => `${v}%`}
+                            onChange={v => set({friction: v})}
+                        />
+                    </Row>
+                ) : null}
+                {o.body === 'none' ? null : (
+                    <Row
+                        label="Hitbox"
+                        hint="What physics bumps into. 'Exact' follows the shape or model you see."
+                    >
+                        <Select
+                            value={box ? box.shape : ''}
+                            options={[['', 'Exact']].concat(HITBOX_SHAPES.map(k => [k, HITBOX_LABELS[k]]))}
+                            onChange={v => {
+                                if (!v) set({hitbox: null});
+                                else if (box) setBox({shape: v});
+                                else set({hitbox: wrapHitbox(o, v)});
+                            }}
+                        />
+                    </Row>
+                )}
+                {box && o.body !== 'none' ? (
                     <React.Fragment>
-                        <Row label="Bounce">
-                            <Slider
-                                min={0}
-                                max={100}
-                                value={o.bounce}
-                                format={v => `${v}%`}
-                                onChange={v => set({bounce: v})}
-                            />
+                        <Row label="Box size">
+                            {[['w', 'x'], ['h', 'y'], ['d', 'z']].map(([k, a]) => (
+                                <NumberField
+                                    key={k}
+                                    axis={a}
+                                    label={k.toUpperCase()}
+                                    value={box[k]}
+                                    onChange={v => setBox({[k]: v})}
+                                />
+                            ))}
                         </Row>
-                        <Row label="Friction">
-                            <Slider
-                                min={0}
-                                max={100}
-                                value={o.friction}
-                                format={v => `${v}%`}
-                                onChange={v => set({friction: v})}
-                            />
+                        <Row
+                            label="Box offset"
+                            hint="Right, up and forward from the object's middle"
+                        >
+                            {['x', 'y', 'z'].map(a => (
+                                <NumberField
+                                    key={a}
+                                    axis={a}
+                                    label={a.toUpperCase()}
+                                    value={box[a]}
+                                    onChange={v => setBox({[a]: v})}
+                                />
+                            ))}
                         </Row>
                     </React.Fragment>
                 ) : null}
             </Section>
-            <div className={styles.actions}>
-                <button
-                    className={styles.button}
-                    onClick={onOpenCode}
-                ><Icon name="code" />{hasScripts(target) ? 'Edit code' : 'Add code'}</button>
-                <button
-                    className={styles.button}
-                    onClick={onOpenModel}
-                ><Icon name={o.shape} />{'Edit model'}</button>
-                <button
-                    className={styles.button}
-                    onClick={() => vm.duplicateSprite(target.id)}
-                ><Icon name="copy" />{'Duplicate'}</button>
-                <button
-                    className={styles.button}
-                    title="Save this object with its code, sounds and model as a .sprite3 file"
-                    onClick={() => exportObject(vm, target)}
-                >{'Export'}</button>
-                <button
-                    className={classNames(styles.button, styles.quiet)}
-                    title="Use it as a 2D HUD sprite instead"
-                    onClick={() => {
-                        makeObject(target, false);
-                        onOpenLooks();
-                    }}
-                ><Icon name="hud" />{'Make 2D'}</button>
-            </div>
         </React.Fragment>
     );
 };
 
 ObjectInspector.propTypes = {
-    onOpenCode: PropTypes.func,
-    onOpenLooks: PropTypes.func,
-    onOpenModel: PropTypes.func,
-    target: PropTypes.object.isRequired, // eslint-disable-line react/forbid-prop-types
-    vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
+    target: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
 
 const clock = v => {
@@ -591,11 +596,16 @@ const ScreenSize = ({vm}) => {
     const width = vm.runtime.stageWidth;
     const height = vm.runtime.stageHeight;
     const resize = (w, h) => {
+        const pinned = vm.runtime.targets.filter(t => isPinned(vm.runtime, t));
         vm.setStageSize(clampScreen(w), clampScreen(h));
+        pinned.forEach(t => pinTo(vm.runtime, t, t.cozierHud.pin));
         if (vm.storeProjectOptions) vm.storeProjectOptions();
     };
     return (
-        <Section title="Game screen">
+        <Section
+            title="Game screen"
+            defaultOpen={false}
+        >
             <Row label="Size">
                 <NumberField
                     label="W"
@@ -638,7 +648,6 @@ const WorldInspector = ({vm}) => {
     const w = getWorld();
     return (
         <React.Fragment>
-            <ScreenSize vm={vm} />
             <Section title="Sky">
                 <Row label="Sky">
                     <input
@@ -690,7 +699,10 @@ const WorldInspector = ({vm}) => {
                     />
                 </Row>
             </Section>
-            <Section title="Fog">
+            <Section
+                title="Fog"
+                defaultOpen={false}
+            >
                 <Row label="Fog">
                     <Toggle
                         value={w.fog}
@@ -730,20 +742,7 @@ const WorldInspector = ({vm}) => {
                     />
                 </Row>
             </Section>
-            <Section
-                title="Project"
-                defaultOpen={false}
-            >
-                <Row
-                    label="Space"
-                    hint="Switching to 2D hides the world. Your objects are kept, so you can switch back."
-                >
-                    <button
-                        className={styles.button}
-                        onClick={() => setSpace('2d')}
-                    >{'Switch to 2D'}</button>
-                </Row>
-            </Section>
+            <ScreenSize vm={vm} />
         </React.Fragment>
     );
 };
@@ -766,7 +765,7 @@ const CameraInspector = ({vm, viewRef}) => {
                         onChange={v => set({mode: v})}
                     />
                 </Row>
-                {cam.mode !== 'free' ? (
+                {cam.mode === 'free' ? null : (
                     <Row label="Target">
                         <Select
                             value={cam.target}
@@ -774,7 +773,7 @@ const CameraInspector = ({vm, viewRef}) => {
                             onChange={v => set({target: v})}
                         />
                     </Row>
-                ) : null}
+                )}
                 {cam.mode === 'follow' || cam.mode === 'top-down' ? (
                     <React.Fragment>
                         <Row label="Distance">
@@ -870,14 +869,101 @@ CameraInspector.propTypes = {
     vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
 
-const HudInspector = ({target, onOpenLooks}) => {
+/** Text that applies as you type. */
+const TextField = ({value, onChange}) => {
+    const [text, setText] = useState(value);
+    return (
+        <textarea
+            className={styles.textArea}
+            rows={2}
+            value={text}
+            onChange={e => {
+                setText(e.target.value);
+                onChange(e.target.value);
+            }}
+        />
+    );
+};
+
+TextField.propTypes = {
+    onChange: PropTypes.func,
+    value: PropTypes.string
+};
+
+const HudInspector = ({vm, target}) => {
+    const hud = target.cozierHud;
     const set = fn => {
         fn();
         touch();
     };
+    const look = patch => set(() => editHud(vm, target, patch));
+    const num = (k, label) => (
+        <NumberField
+            label={label}
+            value={hud[k]}
+            onChange={v => look({[k]: v})}
+        />
+    );
     return (
         <React.Fragment>
-            <Section title="2D sprite">
+            {hud ? (
+                <Section title={{text: 'Text', button: 'Button', bar: 'Bar'}[hud.kind] || 'Look'}>
+                    {hud.kind === 'bar' ? (
+                        <React.Fragment>
+                            <Row label="Value">
+                                {num('value', 'Now')}
+                                {num('max', 'Max')}
+                            </Row>
+                            <Row label="Size">
+                                {num('width', 'W')}
+                                {num('size', 'H')}
+                            </Row>
+                        </React.Fragment>
+                    ) : (
+                        <React.Fragment>
+                            <Row label="Text">
+                                <TextField
+                                    value={hud.text}
+                                    onChange={v => look({text: v})}
+                                />
+                            </Row>
+                            <Row label="Text size">{num('size', 'px')}</Row>
+                        </React.Fragment>
+                    )}
+                    <Row label="Color">
+                        <input
+                            className={styles.color}
+                            type="color"
+                            value={hud.color}
+                            onChange={e => look({color: e.target.value})}
+                        />
+                        <Toggle
+                            label="Back"
+                            value={!!hud.back}
+                            onChange={v => look({back: v ? '#10131a' : ''})}
+                        />
+                        {hud.back ? (
+                            <input
+                                className={styles.color}
+                                type="color"
+                                value={hud.back}
+                                onChange={e => look({back: e.target.value})}
+                            />
+                        ) : null}
+                    </Row>
+                    <Row
+                        label="Pin to"
+                        hint="Stays at this edge of the game screen when its size changes"
+                    >
+                        <Select
+                            value={isPinned(vm.runtime, target) ? hud.pin : 'none'}
+                            options={PINS.map(v => [v, v === 'none' ? 'Nowhere' : v[0].toUpperCase() + v.slice(1)])}
+                            onChange={v => look({pin: v})}
+                        />
+                    </Row>
+                </Section>
+            ) : null}
+            <Section title="Place">
                 <Row label="Position">
                     <NumberField
                         axis="x"
@@ -904,44 +990,28 @@ const HudInspector = ({target, onOpenLooks}) => {
                         onChange={v => set(() => target.setDirection(v))}
                     />
                 </Row>
-                <Row
-                    label="Layer"
-                    hint="HUD sprites draw on top of the 3D world, like a screen overlay."
-                >
-                    <Toggle
-                        value={target.visible}
-                        label={target.visible ? 'Shown' : 'Hidden'}
-                        onChange={v => set(() => target.setVisible(v))}
-                    />
-                </Row>
             </Section>
-            <div className={styles.actions}>
-                <button
-                    className={styles.button}
-                    onClick={onOpenLooks}
-                ><Icon name="sprite" />{'Edit looks'}</button>
-                <button
-                    className={classNames(styles.button, styles.quiet)}
-                    onClick={() => makeObject(target, true)}
-                ><Icon name="box" />{'Make 3D'}</button>
-            </div>
         </React.Fragment>
     );
 };
 
 HudInspector.propTypes = {
-    onOpenLooks: PropTypes.func,
-    target: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
+    target: PropTypes.object.isRequired, // eslint-disable-line react/forbid-prop-types
+    vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
 
-const Inspector = ({vm, focus, viewRef, onOpenCode, onOpenLooks, onOpenModel}) => {
+const Inspector = ({vm, focus, viewRef, onOpenLooks}) => {
     useTick(isPlaying() ? 150 : 1000);
     const t = vm.editingTarget;
-    let icon = 'world';
     let title = 'World';
     let body = null;
+    let items = null;
+    const shared = t && !t.isStage ? [
+        {label: 'Duplicate', key: 'Ctrl+D', onClick: () => vm.duplicateSprite(t.id)},
+        {label: 'Export .sprite3', hint: 'With its code, sounds and model', onClick: () => exportObject(vm, t)}
+    ] : [];
+    const remove = ['-', {label: 'Delete', key: 'Del', onClick: () => vm.deleteSprite(t.id)}];
     if (focus === 'camera') {
-        icon = 'camera';
         title = 'Camera';
         body = (<CameraInspector
             vm={vm}
@@ -949,43 +1019,42 @@ const Inspector = ({vm, focus, viewRef, onOpenCode, onOpenLooks, onOpenModel}) =
         />);
     } else if (!t || t.isStage) {
         body = <WorldInspector vm={vm} />;
+        items = [{label: 'Switch to a 2D project',
+            hint: 'Hides the world. Your objects are kept, so you can switch back.',
+            onClick: () => setSpace('2d')}];
     } else if (t.cozier3d) {
-        icon = t.cozier3d.shape;
         title = t.sprite.name;
+        items = shared.concat({label: 'Make it a HUD sprite',
+            hint: 'Draws in 2D, on top of the game',
+            onClick: () => {
+                makeObject(t, false);
+                onOpenLooks();
+            }}, remove);
         body = (<ObjectInspector
             key={t.id}
             target={t}
-            vm={vm}
-            onOpenCode={onOpenCode}
-            onOpenLooks={onOpenLooks}
-            onOpenModel={onOpenModel}
         />);
     } else {
-        icon = 'sprite';
         title = t.sprite.name;
+        items = shared.concat({label: 'Make it a 3D object', onClick: () => makeObject(t, true)}, remove);
         body = (<HudInspector
+            key={t.id}
             target={t}
-            onOpenLooks={onOpenLooks}
+            vm={vm}
         />);
     }
     return (
         <div
             className={classNames(styles.dock, styles.right)}
-            data-tour="inspector"
+            data-engine-right
         >
             <div className={styles.dockHead}>
-                <span className={styles.dockTitle}>{'Inspector'}</span>
-            </div>
-            <div className={styles.inspectHead}>
-                <Icon
-                    name={icon}
-                    size={18}
-                />
                 {t && !t.isStage && focus !== 'camera' ? (
                     <input
                         key={`${t.id}-${t.sprite.name}`}
                         className={styles.nameInput}
                         defaultValue={title}
+                        title="Name"
                         onBlur={e => {
                             const v = e.target.value.trim();
                             if (v && v !== t.sprite.name) vm.renameSprite(t.id, v);
@@ -995,7 +1064,13 @@ const Inspector = ({vm, focus, viewRef, onOpenCode, onOpenLooks, onOpenModel}) =
                         }}
                     />
                 ) : <span className={styles.inspectTitle}>{title}</span>}
-                {isPlaying() ? <span className={styles.livePill}>{'live'}</span> : null}
+                {items ? (
+                    <Menu
+                        icon="more"
+                        title="More"
+                        items={items}
+                    />
+                ) : null}
             </div>
             <div className={styles.inspectBody}>{body}</div>
         </div>
@@ -1004,8 +1079,6 @@ const Inspector = ({vm, focus, viewRef, onOpenCode, onOpenLooks, onOpenModel}) =
 
 Inspector.propTypes = {
     focus: PropTypes.string,
-    onOpenModel: PropTypes.func,
-    onOpenCode: PropTypes.func,
     onOpenLooks: PropTypes.func,
     viewRef: PropTypes.object, // eslint-disable-line react/forbid-prop-types
     vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
@@ -1013,11 +1086,12 @@ Inspector.propTypes = {
 
 /* ---------- Scene view ---------- */
 
+// Same keys as the Model workspace
 const TOOLS = [
     {id: 'select', icon: 'select', key: 'Q', label: 'Select'},
-    {id: 'move', icon: 'move', key: 'W', label: 'Move'},
-    {id: 'rotate', icon: 'rotate', key: 'E', label: 'Rotate'},
-    {id: 'scale', icon: 'scale', key: 'R', label: 'Scale'}
+    {id: 'move', icon: 'move', key: 'G', label: 'Move'},
+    {id: 'rotate', icon: 'rotate', key: 'R', label: 'Rotate'},
+    {id: 'scale', icon: 'scale', key: 'S', label: 'Scale'}
 ];
 
 const SceneView = ({vm, visible, viewRef}) => {
@@ -1026,7 +1100,6 @@ const SceneView = ({vm, visible, viewRef}) => {
     const [snap, setSnap] = useState(false);
     const [local, setLocal] = useState(false);
     const [grid, setGrid] = useState(true);
-    const [viewMenu, setViewMenu] = useState(false);
     const [over, setOver] = useState(false);
 
     useEffect(() => {
@@ -1081,7 +1154,9 @@ const SceneView = ({vm, visible, viewRef}) => {
         if (PREFABS[kind]) {
             addPrefab(vm, kind, {x: Math.round(p[0]), z: Math.round(p[2])});
         } else {
-            addObject(vm, SHAPE_LABELS[kind], {shape: kind, x: Math.round(p[0]), y: Math.round(p[1] + 50),
+            addObject(vm, SHAPE_LABELS[kind], {shape: kind,
+                x: Math.round(p[0]),
+                y: Math.round(p[1] + 50),
                 z: Math.round(p[2])});
         }
     };
@@ -1109,54 +1184,22 @@ const SceneView = ({vm, visible, viewRef}) => {
                         onClick={() => setTool(t.id)}
                     ><Icon name={t.icon} /></button>
                 ))}
-                <span className={styles.sep} />
-                <button
-                    className={classNames(styles.tool, {[styles.toolOn]: local})}
-                    title={local ? 'Handles follow the object' : 'Handles follow the world'}
-                    onClick={() => setLocal(!local)}
-                ><Icon name={local ? 'local' : 'world'} /></button>
-                <button
-                    className={classNames(styles.tool, {[styles.toolOn]: snap})}
-                    title="Snap (25 units, 15°)"
-                    onClick={() => setSnap(!snap)}
-                ><Icon name="magnet" /></button>
-                <button
-                    className={classNames(styles.tool, {[styles.toolOn]: grid})}
-                    title="Grid"
-                    onClick={() => setGrid(!grid)}
-                ><Icon name="grid" /></button>
-                <span className={styles.sep} />
-                <button
-                    className={styles.tool}
-                    title="Focus on the selection (F)"
-                    onClick={() => viewRef.current && viewRef.current.focusSelected()}
-                ><Icon name="focus" /></button>
-                <div className={styles.viewMenuWrap}>
-                    <button
-                        className={styles.textTool}
-                        onClick={() => setViewMenu(!viewMenu)}
-                    >{'View'}</button>
-                    {viewMenu ? (
-                        <div
-                            className={styles.menu}
-                            onMouseLeave={() => setViewMenu(false)}
-                        >
-                            {['perspective', 'top', 'front', 'side'].map(p => (
-                                <button
-                                    key={p}
-                                    className={styles.menuItem}
-                                    onClick={() => {
-                                        if (viewRef.current) viewRef.current.viewFrom(p);
-                                        setViewMenu(false);
-                                    }}
-                                >{p[0].toUpperCase() + p.slice(1)}</button>
-                            ))}
-                        </div>
-                    ) : null}
-                </div>
-            </div>
-            <div className={styles.hint}>
-                {'Drag to orbit · right-drag to pan · scroll to zoom · double-click to focus'}
+                <Menu
+                    icon="chevronDown"
+                    title="View options"
+                    items={[
+                        {label: 'Snap', on: snap, hint: '25 units, 15°', onClick: () => setSnap(!snap)},
+                        {label: 'Handles follow the object', on: local, onClick: () => setLocal(!local)},
+                        {label: 'Grid', on: grid, onClick: () => setGrid(!grid)},
+                        {label: 'Hitboxes', on: getShowHitboxes(), onClick: () => setShowHitboxes(!getShowHitboxes())},
+                        '-',
+                        {label: 'Focus', key: 'F', onClick: () => viewRef.current.focusSelected()},
+                        ...['perspective', 'top', 'front', 'side'].map(k => ({
+                            label: `${k[0].toUpperCase()}${k.slice(1)}`,
+                            onClick: () => viewRef.current.viewFrom(k)
+                        }))
+                    ]}
+                />
             </div>
         </div>
     );
@@ -1185,10 +1228,7 @@ const CenterBar = ({vm, view, onView, targetIsStage, isObject, onFullScreen}) =>
     const playing = running || isPlaying();
     return (
         <div className={styles.head}>
-            <div
-                className={styles.views}
-                data-tour="views"
-            >
+            <div className={styles.views}>
                 {VIEWS.map(v => {
                     // A 3D object's looks are its model
                     const id = v.id === 1 && isObject ? 'model' : v.id;
@@ -1200,17 +1240,11 @@ const CenterBar = ({vm, view, onView, targetIsStage, isObject, onFullScreen}) =>
                             key={v.id}
                             className={classNames(styles.viewTab, {[styles.viewOn]: view === id})}
                             onClick={() => onView(id)}
-                        >
-                            <Icon name={id === 'model' ? 'box' : v.icon} />
-                            {label}
-                        </button>
+                        >{label}</button>
                     );
                 })}
             </div>
-            <div
-                className={styles.runBar}
-                data-tour="run"
-            >
+            <div className={styles.runBar}>
                 <button
                     className={classNames(styles.run, {[styles.runOn]: playing})}
                     title="Play (green flag)"
@@ -1226,11 +1260,6 @@ const CenterBar = ({vm, view, onView, targetIsStage, isObject, onFullScreen}) =>
                     title="Play full screen"
                     onClick={onFullScreen}
                 ><Icon name="full" /></button>
-                <button
-                    className={classNames(styles.run, styles.helpButton)}
-                    title="Show the tour"
-                    onClick={() => setState({engineTour: 0})}
-                >{'?'}</button>
             </div>
         </div>
     );
@@ -1245,8 +1274,8 @@ CenterBar.propTypes = {
     vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
 
-const Output = ({vm}) => {
-    const [open, setOpen] = useState(true);
+const Output = () => {
+    const [open, setOpen] = useState(false);
     const [fps, setFps] = useState(0);
     const listRef = useRef(null);
     const lines = getLog();
@@ -1270,60 +1299,53 @@ const Output = ({vm}) => {
     useEffect(() => {
         if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
     }, [lines.length, open]);
-    const objects = vm.runtime.targets.filter(t => t.cozier3d).length;
+    const last = lines[lines.length - 1];
     return (
         <div
             className={classNames(styles.dock, styles.bottom, {[styles.bottomOpen]: open})}
             data-engine-output
         >
-            <div className={styles.dockHead}>
+            <div className={styles.outHead}>
                 <button
                     className={styles.outTab}
+                    title={open ? 'Close Output' : 'Open Output. Write to it with the "print" block.'}
                     onClick={() => setOpen(!open)}
                 >
                     <Icon
                         name="chevron"
-                        size={12}
+                        size={10}
                         className={classNames(styles.chev, {[styles.chevOpen]: open})}
                     />
-                    {'Output'}
-                    {lines.length ? <span className={styles.count}>{lines.length}</span> : null}
+                    <span className={styles.outLast}>{open || !last ? 'Output' : last.text}</span>
                 </button>
-                <span className={styles.status}>{`${objects} objects · ${fps} fps`}</span>
-                {open ? (
+                {open && lines.length ? (
                     <button
                         className={styles.textTool}
                         onClick={clearLog}
                     >{'Clear'}</button>
                 ) : null}
+                <span className={styles.status}>{`${fps} fps`}</span>
             </div>
             {open ? (
                 <div
                     className={styles.outList}
                     ref={listRef}
                 >
-                    {lines.length ? lines.map((l, i) => (
+                    {lines.map((l, i) => (
                         <div
                             key={i}
                             className={styles.outLine}
                         >
-                            <span>{l.time.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit',
+                            <span>{l.time.toLocaleTimeString([], {hour: '2-digit',
+                                minute: '2-digit',
                                 second: '2-digit'})}</span>
                             {l.text}
                         </div>
-                    )) : (
-                        <div className={styles.outEmpty}>
-                            {'Use the "print" block (Camera & World) to write messages here while your game runs.'}
-                        </div>
-                    )}
+                    ))}
                 </div>
             ) : null}
         </div>
     );
-};
-
-Output.propTypes = {
-    vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
 
 /* ---------- Game screen: the stage, scaled to fit the main area ---------- */
@@ -1404,9 +1426,11 @@ const Engine = ({vm, activeTabIndex, targetIsStage, onActivateTab, onOpenLibrary
         const root = document.documentElement;
         root.classList.toggle('cozier-engine-scene', OWN_VIEWS.includes(view));
         root.classList.toggle('cozier-game-view', view === 'game');
+        root.classList.toggle('cozier-model-view', view === 'model');
         return () => {
             root.classList.remove('cozier-engine-scene');
             root.classList.remove('cozier-game-view');
+            root.classList.remove('cozier-model-view');
         };
     }, [view]);
 
@@ -1430,11 +1454,6 @@ const Engine = ({vm, activeTabIndex, targetIsStage, onActivateTab, onOpenLibrary
         };
     }, []);
 
-    // First visit: show the tour
-    useEffect(() => {
-        if (shouldShowTour()) setState({engineTour: 0});
-    }, []);
-
     const showView = id => {
         if (OWN_VIEWS.includes(id)) {
             setState({engineView: id});
@@ -1452,10 +1471,12 @@ const Engine = ({vm, activeTabIndex, targetIsStage, onActivateTab, onOpenLibrary
             />
             <SceneDock
                 focus={plus.engineFocus || null}
+                view={view}
                 viewRef={viewRef}
                 vm={vm}
                 onOpenCode={() => showView(0)}
                 onOpenLibrary={onOpenLibrary}
+                onOpenLooks={() => showView(1)}
             />
             <CenterBar
                 isObject={!!editingObject}
@@ -1470,16 +1491,13 @@ const Engine = ({vm, activeTabIndex, targetIsStage, onActivateTab, onOpenLibrary
                 visible={view === 'scene'}
                 vm={vm}
             />
-            <Output vm={vm} />
+            <Output />
             <Splitters />
-            {typeof plus.engineTour === 'number' ? <Tour step={plus.engineTour} /> : null}
             <Inspector
                 focus={plus.engineFocus || null}
                 viewRef={viewRef}
                 vm={vm}
-                onOpenCode={() => showView(0)}
                 onOpenLooks={() => showView(1)}
-                onOpenModel={() => showView('model')}
             />
             {view === 'model' && editingObject ? (
                 <ModelView

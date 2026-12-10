@@ -71,16 +71,18 @@ NumberField.propTypes = {
 
 const Row = ({label, children, hint}) => (
     <div className={styles.row}>
-        <div className={styles.rowLabel}>{label}</div>
+        <div
+            className={styles.rowLabel}
+            title={hint}
+        >{label}</div>
         <div className={styles.rowBody}>{children}</div>
-        {hint ? <div className={styles.rowHint}>{hint}</div> : null}
     </div>
 );
 
 Row.propTypes = {
     children: PropTypes.node,
     hint: PropTypes.string,
-    label: PropTypes.string
+    label: PropTypes.node
 };
 
 const Slider = ({value, min, max, step = 1, onChange, format}) => (
@@ -145,8 +147,14 @@ Select.propTypes = {
     value: PropTypes.string
 };
 
+const sections = new Map(); // what you open and close stays that way while you click around
+
 const Section = ({title, children, defaultOpen = true}) => {
-    const [open, setOpen] = useState(defaultOpen);
+    const [open, setOpenState] = useState(sections.has(title) ? sections.get(title) : defaultOpen);
+    const setOpen = v => {
+        sections.set(title, v);
+        setOpenState(v);
+    };
     return (
         <section className={styles.section}>
             <button
@@ -155,7 +163,7 @@ const Section = ({title, children, defaultOpen = true}) => {
             >
                 <Icon
                     name="chevron"
-                    size={12}
+                    size={10}
                     className={classNames(styles.chev, {[styles.chevOpen]: open})}
                 />
                 {title}

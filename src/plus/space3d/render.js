@@ -6,8 +6,10 @@
 import * as THREE from 'three';
 
 import {
-    findObject, fx, getSpace, getWorld, objectTargets, rt, setPicker
+    findObject, fx, getShowHitboxes, getVm, getSpace, getWorld, isPlaying, objectTargets, rt, setPicker
 } from './state';
+import {frameTime} from './physics';
+import HitLines from './hit-lines';
 import {buildModel, disposeModel, hasModel} from './model';
 
 const LAYER_EDITOR = 1;
@@ -78,6 +80,35 @@ const makeMaterial = (kind, color, opacity) => {
 };
 
 const rad = d => d * Math.PI / 180;
+
+/**
+ * Where to draw an object right now. Projects run at 30 frames a second but screens draw at 60 or
+ * more, so while playing the picture glides between the last two project frames.
+ */
+const pose = [0, 0, 0, 0, 0, 0];
+const poseOf = t => {
+    const o = t.cozier3d;
+    const r = t.cozier3dRt;
+    pose[0] = o.x;
+    pose[1] = o.y;
+    pose[2] = o.z;
+    pose[3] = o.yaw;
+    pose[4] = o.pitch;
+    pose[5] = o.roll;
+    if (!isPlaying() || !r || !r.drawFrom) return pose;
+    const k = (performance.now() - r.drawAt) / (frameTime() * 1000);
+    if (k >= 1) return pose;
+    const a = r.drawFrom;
+    const b = r.drawTo;
+    const jump = Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+    if (jump > 400) return pose; // teleported
+    for (let i = 0; i < 6; i++) {
+        let d = b[i] - a[i];
+        if (i > 2) d = ((((d + 180) % 360) + 360) % 360) - 180; // the short way round
+        pose[i] = a[i] + (d * Math.max(0, k));
+    }
+    return pose;
+};
 
 const LIB = {geometry, makeMaterial};
 let meshLoads = 0; // bumps when an imported mesh finishes loading, so models rebuild
@@ -166,6 +197,7 @@ class World {
         this.skyKey = '';
         this.worldKey = '';
         this.focus = new THREE.Vector3();
+        this.hitLines = new HitLines(this.scene);
     }
 
     /**
@@ -174,7 +206,10 @@ class World {
      */
     applyWorld () {
         const w = getWorld();
-        const key = `${JSON.stringify(w)}|${Math.round(this.focus.x)},${Math.round(this.focus.y)},${Math.round(this.focus.z)}`;
+        // Shadows follow the camera in whole steps, so their edges don't crawl
+        const at = new THREE.Vector3(Math.round(this.focus.x / 100) * 100, Math.round(this.focus.y / 100) * 100,
+            Math.round(this.focus.z / 100) * 100);
+        const key = JSON.stringify([Object.assign({}, w, {camera: 0}), at.x, at.y, at.z]);
         if (key === this.worldKey) return false;
         this.worldKey = key;
         const light = daylight(w.time);
@@ -182,7 +217,7 @@ class World {
         const dusk = Math.max(0, 1 - (Math.abs(Math.sin((w.time - 6) / 12 * Math.PI)) * 3));
         const skyTop = mix(night, w.sky, light);
         const horizon = mix(mix(night, w.horizon, light), '#ffb37a', dusk * 0.6);
-        const ground = mix(horizon, '#6d6a62', 0.55);
+        const ground = mix(horizon, '#6d6a62', 0.08);
         const skyKey = `${skyTop.getHexString()}|${horizon.getHexString()}`;
         if (skyKey !== this.skyKey) {
             this.skyKey = skyKey;
@@ -199,8 +234,8 @@ class World {
         // Sun moves east to west through the day
         const a = (w.time - 6) / 12 * Math.PI;
         const dir = new THREE.Vector3(Math.cos(a) * 0.8, Math.max(0.15, Math.sin(a)), 0.45).normalize();
-        this.sun.position.copy(this.focus).addScaledVector(dir, 2500);
-        this.sun.target.position.copy(this.focus);
+        this.sun.position.copy(at).addScaledVector(dir, 2500);
+        this.sun.target.position.copy(at);
         this.sun.intensity = (w.sun / 100) * 2.4 * Math.max(0.05, Math.sin(a) > 0 ? light : 0.05);
         this.sun.color.copy(mix('#ffffff', '#ffb070', dusk * 0.8));
         this.sun.castShadow = !!w.shadows;
@@ -249,13 +284,13 @@ class World {
                 entry.sig = '';
             }
             const m = entry.mesh;
-            const sig = `${o.x},${o.y},${o.z},${o.yaw},${o.pitch},${o.roll},${o.sx},${o.sy},${o.sz},` +
-                `${t.visible},${o.shadow}`;
+            const q = poseOf(t);
+            const sig = `${q.join()},${o.sx},${o.sy},${o.sz},${t.visible},${o.shadow}`;
             if (sig === entry.sig) return;
             entry.sig = sig;
             changed = true;
-            m.position.set(o.x, o.y, o.z);
-            m.rotation.set(rad(o.pitch), -rad(o.yaw), -rad(o.roll), 'YXZ');
+            m.position.set(q[0], q[1], q[2]);
+            m.rotation.set(rad(q[4]), -rad(q[3]), -rad(q[5]), 'YXZ');
             m.scale.set(Math.max(0.0001, o.sx / 100), Math.max(0.0001, o.sy / 100), Math.max(0.0001, o.sz / 100));
             m.visible = t.visible && o.opacity > 0;
             if (m.isMesh) {
@@ -275,6 +310,10 @@ class World {
                 changed = true;
             }
         });
+        const all = fx.hitboxes || getShowHitboxes();
+        const outlined = objectTargets(runtime).filter(t => t.visible && (all ||
+            (!isPlaying() && t === getVm().editingTarget && (t.cozier3d.hitbox || t.cozier3d.hitboxes))));
+        if (this.hitLines.show(outlined)) changed = true;
         return this.applyWorld() || changed;
     }
 
@@ -362,6 +401,12 @@ class GameView {
             this.labels.nextSibling !== stageCanvas) {
             parent.insertBefore(this.canvas, stageCanvas);
             parent.insertBefore(this.labels, stageCanvas);
+            // Bottom to top: the world, name tags, then the 2D sprites (the HUD). Without this the world
+            // covers the HUD, because it is positioned and the stage canvas isn't.
+            Object.assign(parent.style, {position: 'relative', isolation: 'isolate'});
+            Object.assign(stageCanvas.style, {position: 'relative', zIndex: 2});
+            this.canvas.style.zIndex = 0;
+            this.labels.style.zIndex = 1;
         }
         const w = stageCanvas.clientWidth;
         const h = stageCanvas.clientHeight;
@@ -390,21 +435,21 @@ class GameView {
         const c = this.camera;
         const target = cam.target ? findObject(this.vm.runtime, cam.target) : null;
         const o = target && target.cozier3d;
+        const at = o ? poseOf(target).slice() : null;
         const desired = new THREE.Vector3();
         const look = new THREE.Vector3();
         let mode = cam.mode;
         if (!o && mode !== 'free') mode = 'free';
         if (mode === 'eyes') {
-            desired.set(o.x, o.y + (o.sy * 0.35), o.z);
+            desired.set(at[0], at[1] + (o.sy * 0.35), at[2]);
             c.position.copy(desired);
-            c.rotation.set(rad(o.pitch), -rad(o.yaw), 0, 'YXZ');
+            c.rotation.set(rad(at[4]), -rad(at[3]), 0, 'YXZ');
         } else if (mode === 'free') {
-            desired.set(cam.x, cam.y, cam.z);
-            const k = 1 - Math.pow(Math.min(0.97, cam.smooth / 100) * 0.9, dt * 30);
-            c.position.lerp(desired, Math.min(1, k * 1.5));
+            // Placed by you or by blocks: exactly there
+            c.position.set(cam.x, cam.y, cam.z);
             c.rotation.set(rad(cam.pitch), -rad(cam.yaw), 0, 'YXZ');
         } else {
-            look.set(o.x, o.y + (o.sy * 0.2), o.z);
+            look.set(at[0], at[1] + (o.sy * 0.2), at[2]);
             const a = rad(cam.angle);
             const y = rad(cam.yaw);
             desired.set(
@@ -420,9 +465,9 @@ class GameView {
         }
         if (mode !== 'follow' && mode !== 'top-down') world.focus.copy(c.position);
         if (mode !== 'free') {
-            cam.x = Math.round(c.position.x);
-            cam.y = Math.round(c.position.y);
-            cam.z = Math.round(c.position.z);
+            cam.x = Math.round(c.position.x * 100) / 100;
+            cam.y = Math.round(c.position.y * 100) / 100;
+            cam.z = Math.round(c.position.z * 100) / 100;
         }
         if (fx.shake && performance.now() < fx.shakeUntil) {
             c.position.x += (Math.random() - 0.5) * fx.shake * 2;
@@ -443,7 +488,9 @@ class GameView {
             const r = t.cozier3dRt;
             if (!r || !t.visible || (!r.label && !r.tag && !r.bar)) return;
             const o = t.cozier3d;
-            v.set(o.x, o.y + (Math.abs(o.sy) / 2) + 12, o.z).project(this.camera);
+            const at = poseOf(t);
+            const top = r.col ? r.col.max[1] : Math.abs(o.sy) / 2;
+            v.set(at[0], at[1] + top + 12, at[2]).project(this.camera);
             if (v.z > 1) return;
             live.add(t.id);
             let el = this.labelEls.get(t.id);

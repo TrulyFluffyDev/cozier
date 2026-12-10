@@ -9,12 +9,14 @@
  * Nothing here needs three.js, so 2D projects never load it.
  */
 import {emptySprite} from '../../lib/empty-assets';
+import {HUD_DEFAULTS, editHud, resetHud} from './hud';
 
 const KEY = 'cozier3d';
 
 const SHAPES = ['box', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'torus', 'wedge'];
 const MATERIALS = ['soft', 'toon', 'shiny', 'metal', 'glow', 'glass'];
 const BODIES = ['none', 'solid', 'dynamic', 'character', 'zone'];
+const HITBOX_SHAPES = ['box', 'sphere', 'capsule', 'cylinder'];
 const CAMERA_MODES = ['follow', 'top-down', 'eyes', 'free'];
 
 const WORLD_DEFAULTS = {
@@ -71,7 +73,8 @@ let selected = null; // target id selected in the 3D editor
 let logLines = [];
 let pickAtMouse = () => null; // set by the renderer
 // Short-lived camera effects (not saved)
-const fx = {shake: 0, shakeUntil: 0};
+const fx = {shake: 0, shakeUntil: 0, hitboxes: false};
+let showHitboxes = false; // editor setting: outlines in the Scene view
 
 const notify = () => {
     version++;
@@ -94,8 +97,28 @@ const num = (v, d) => {
     return Number.isFinite(n) ? n : d;
 };
 
+/** A hitbox: shape, size and offset from the object's middle (right, up, forward), in units. */
+const normalizeHitbox = raw => {
+    const h = {shape: HITBOX_SHAPES.includes(raw.shape) ? raw.shape : 'box'};
+    ['w', 'h', 'd'].forEach(k => {
+        h[k] = Math.max(0.1, Math.abs(num(raw[k], 100)));
+    });
+    ['x', 'y', 'z'].forEach(k => {
+        h[k] = num(raw[k], 0);
+    });
+    return h;
+};
+
 const normalizeObject = raw => {
     const o = Object.assign({}, OBJECT_DEFAULTS, raw || {});
+    if (o.hitbox) o.hitbox = normalizeHitbox(o.hitbox);
+    if (o.hitboxes) {
+        const boxes = {};
+        Object.keys(o.hitboxes).forEach(k => {
+            boxes[k] = normalizeHitbox(o.hitboxes[k]);
+        });
+        o.hitboxes = boxes;
+    }
     if (!SHAPES.includes(o.shape)) o.shape = 'box';
     if (!MATERIALS.includes(o.material)) o.material = 'soft';
     if (!BODIES.includes(o.body)) o.body = 'solid';
@@ -117,7 +140,21 @@ const normalizeWorld = raw => {
 /** Runtime-only state of an object (velocity, contacts, labels). Not saved. */
 const rt = target => {
     if (!target.cozier3dRt) {
-        target.cozier3dRt = {vx: 0, vy: 0, vz: 0, grounded: false, touching: new Set(), label: null, tag: null, bar: null};
+        target.cozier3dRt = {vx: 0,
+            vy: 0,
+            vz: 0,
+            grounded: false,
+            ground: null,
+            air: 0,
+            awake: 1,
+            normal: [0, 1, 0],
+            met: new Set(),
+            metBefore: new Set(),
+            bump: {},
+            bumpNow: {},
+            label: null,
+            tag: null,
+            bar: null};
     }
     return target.cozier3dRt;
 };
@@ -168,6 +205,12 @@ const updateObject = (target, patch) => {
 };
 
 let vmRef = null;
+const getVm = () => vmRef;
+
+/** The block palette depends on what is selected and whether it's 3D: build it again when that changed. */
+const refreshPalette = () => {
+    if (vmRef && vmRef.editingTarget) vmRef.emitWorkspaceUpdate();
+};
 let pendingSpace = null;
 let loadedOnce = false;
 
@@ -179,12 +222,23 @@ const setPendingSpace = next => {
     pendingSpace = next;
 };
 
+/** Objects and worlds shown with hitbox outlines. */
+const setShowHitboxes = on => {
+    showHitboxes = on;
+    notify();
+};
+const getShowHitboxes = () => showHitboxes;
+
 const save = runtime => {
     const objects = {};
     objectTargets(runtime, false).forEach(t => {
         objects[t.sprite.name] = Object.assign({}, t.cozier3d);
     });
-    runtime.extensionStorage[KEY] = {space, world, objects};
+    const hud = {};
+    runtime.targets.forEach(t => {
+        if (t.isOriginal && !t.isStage && !t.cozier3d && t.cozierHud) hud[t.sprite.name] = t.cozierHud;
+    });
+    runtime.extensionStorage[KEY] = {space, world, objects, hud};
 };
 
 const load = runtime => {
@@ -201,6 +255,9 @@ const load = runtime => {
             delete t.cozier3d;
         }
         delete t.cozier3dRt;
+        const look = data && data.hud && data.hud[t.sprite.name];
+        if (look && HUD_DEFAULTS[look.kind]) t.cozierHud = Object.assign({}, HUD_DEFAULTS[look.kind], look);
+        else delete t.cozierHud;
     });
     selected = null;
     logLines = [];
@@ -214,6 +271,7 @@ const takeSnapshot = runtime => {
     if (snapshot) return;
     snapshot = new Map();
     objectTargets(runtime, false).forEach(t => snapshot.set(t, Object.assign({}, t.cozier3d)));
+    snapshot.visible = new Map(objectTargets(runtime, false).map(t => [t, t.visible]));
     snapshot.world = JSON.parse(JSON.stringify(world));
     notify();
 };
@@ -227,6 +285,7 @@ const restoreSnapshot = runtime => {
             if (runtime.targets.includes(t)) {
                 t.cozier3d = data;
                 delete t.cozier3dRt;
+                if (t.visible !== snap.visible.get(t)) t.setVisible(snap.visible.get(t));
             }
         });
         world = snap.world;
@@ -251,9 +310,11 @@ const install = vm => {
         if (optTargetId) {
             // One sprite (export, backpack): carry its 3D data along so it comes back as an object
             const target = runtime.getTargetById(optTargetId);
-            if (!target || !target.cozier3d) return json;
+            if (!target || (!target.cozier3d && !target.cozierHud)) return json;
             const one = JSON.parse(json);
-            one.extensionStorage = Object.assign({}, one.extensionStorage, {[KEY]: {object: target.cozier3d}});
+            one.extensionStorage = Object.assign({}, one.extensionStorage, {
+                [KEY]: target.cozier3d ? {object: target.cozier3d} : {hud: target.cozierHud}
+            });
             return JSON.stringify(one);
         }
         if (space === '2d' && !objectTargets(runtime, false).length) return json;
@@ -280,6 +341,7 @@ const install = vm => {
     runtime.on('PROJECT_LOADED', () => {
         loadedOnce = true;
         load(runtime);
+        refreshPalette();
         if (pendingSpace) {
             const next = pendingSpace;
             pendingSpace = null;
@@ -290,13 +352,18 @@ const install = vm => {
     runtime.on('PROJECT_START', () => {
         if (space === '3d') takeSnapshot(runtime);
     });
-    runtime.on('PROJECT_STOP_ALL', () => restoreSnapshot(runtime));
+    runtime.on('PROJECT_STOP_ALL', () => {
+        restoreSnapshot(runtime);
+        fx.hitboxes = false;
+        runtime.targets.forEach(t => resetHud(runtime, t));
+    });
 
     // Clones (and duplicated sprites) copy their object data
     runtime.on('targetWasCreated', (target, source) => {
         if (source && source.cozier3d && !target.cozier3d) {
             target.cozier3d = Object.assign({}, source.cozier3d);
         }
+        if (source && source.cozierHud) target.cozierHud = source.cozierHud;
     });
     const duplicateSprite = vm.duplicateSprite;
     vm.duplicateSprite = function (targetId) {
@@ -306,6 +373,9 @@ const install = vm => {
             if (source && source.cozier3d && copy && copy !== source && !copy.cozier3d) {
                 copy.cozier3d = Object.assign({}, source.cozier3d, {x: source.cozier3d.x + 120});
                 setSelected(copy.id);
+                notify();
+            } else if (source && source.cozierHud && copy && copy !== source) {
+                copy.cozierHud = Object.assign({}, source.cozierHud, {pin: 'none'});
                 notify();
             }
             return result;
@@ -321,6 +391,10 @@ const install = vm => {
                 target.cozier3d = normalizeObject(stored.object);
                 delete target.extensionStorage[KEY];
                 setSelected(target.id);
+                notify();
+            } else if (stored && stored.hud && HUD_DEFAULTS[stored.hud.kind]) {
+                target.cozierHud = Object.assign({}, HUD_DEFAULTS[stored.hud.kind], stored.hud);
+                delete target.extensionStorage[KEY];
                 notify();
             }
             return result;
@@ -353,6 +427,7 @@ const install = vm => {
 
     runtime.on('targetWasRemoved', target => {
         if (target.id === selected) setSelected(null);
+        resetHud(runtime, target);
     });
     vm.on('targetsUpdate', () => notify());
 };
@@ -379,19 +454,12 @@ const addObject = (vm, name, data) => {
         const target = vm.editingTarget;
         target.cozier3d = normalizeObject(data);
         setSelected(target.id);
+        refreshPalette();
         notify();
         return target;
     });
 };
 
-/** Make an empty 2D sprite for the HUD. */
-const addHudSprite = vm => {
-    const sprite = emptySprite(uniqueName(vm.runtime, 'HUD'), '', 'costume1');
-    return vm.addSprite(JSON.stringify(sprite)).then(() => {
-        setSelected(vm.editingTarget.id);
-        notify();
-    });
-};
 
 /* ---------- Starter scripts and prefabs ---------- */
 
@@ -533,6 +601,34 @@ const PREFABS = {
             shadow: false}}
 };
 
+const HUD_NAMES = {text: 'Text', button: 'Button', bar: 'Bar'};
+
+/**
+ * Add a 2D sprite that draws on top of the game.
+ * @param {VirtualMachine} vm the VM
+ * @param {string} kind 'text', 'button', 'bar', or 'paint' for an empty sprite to draw yourself
+ * @return {Promise} done
+ */
+const addHudSprite = (vm, kind) => {
+    const sprite = emptySprite(uniqueName(vm.runtime, HUD_NAMES[kind] || 'HUD'), '', 'costume1');
+    sprite.scratchX = 0;
+    sprite.scratchY = 0;
+    return vm.addSprite(JSON.stringify(sprite)).then(() => {
+        const target = vm.editingTarget;
+        setSelected(target.id);
+        if (HUD_DEFAULTS[kind]) editHud(vm, target, Object.assign({kind}, HUD_DEFAULTS[kind]));
+        notify();
+        if (kind !== 'button') return target;
+        return Promise.resolve(vm.shareBlocksToTarget(script([
+            ['event_whenthisspriteclicked'],
+            ['cozier3dCamera_printOut', {TEXT: 'Button clicked!'}]
+        ], 40, 40), target.id)).then(() => {
+            vm.emitWorkspaceUpdate();
+            return target;
+        });
+    });
+};
+
 /**
  * Add a ready-made object (with its starter scripts).
  * @param {VirtualMachine} vm the VM
@@ -586,6 +682,7 @@ const setUp3DProject = vm => {
 const setSpace = next => {
     if (next === space) return;
     space = next === '3d' ? '3d' : '2d';
+    refreshPalette();
     notify();
 };
 
@@ -597,6 +694,7 @@ const makeObject = (target, on) => {
         delete target.cozier3d;
         delete target.cozier3dRt;
     }
+    refreshPalette();
     notify();
 };
 
@@ -611,6 +709,9 @@ export {
     subscribe,
     notify as touch,
     getVersion,
+    getVm,
+    setShowHitboxes,
+    getShowHitboxes,
     getSpace,
     setSpace,
     getWorld,
@@ -637,5 +738,7 @@ export {
     PREFABS,
     isPlaying,
     normalizeObject,
+    normalizeHitbox,
+    HITBOX_SHAPES,
     fx
 };

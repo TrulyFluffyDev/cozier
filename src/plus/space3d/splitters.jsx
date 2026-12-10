@@ -6,10 +6,10 @@ import React, {useEffect} from 'react';
 
 import styles from './engine.css';
 
-const KEY = 'cozier:engine-layout';
+const KEY = 'cozier:engine-layout-2';
 
 const LIMITS = {
-    left: [180, 460],
+    left: [130, 460],
     right: [200, 480],
     bottom: [36, 520]
 };
@@ -36,10 +36,11 @@ const applyLayout = layout => {
 
 /** Current size of a panel in px (as drawn). */
 const measure = side => {
-    const sel = {left: '[data-tour="tree"]', right: '[data-tour="inspector"]', bottom: '[data-engine-output]'}[side];
-    const el = document.querySelector(sel);
+    const el = document.querySelector({left: '[data-engine-left]',
+        right: '[data-engine-right]',
+        bottom: '[data-engine-output]'}[side]);
     if (!el) return 0;
-    const r = (side === 'left' ? el.parentElement : el).getBoundingClientRect();
+    const r = el.getBoundingClientRect();
     return side === 'bottom' ? r.height : r.width;
 };
 
