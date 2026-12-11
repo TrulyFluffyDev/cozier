@@ -49,7 +49,7 @@ const addLights = scene => {
 };
 
 class ModelEditor {
-    constructor (container, {onSelect, onChange, onPick, onLoop, onBox, onMesh, onMenu, onToolEnd, onRig}) {
+    constructor (container, {onSelect, onChange, onPick, onLoop, onBox, onMesh, onMenu, onToolEnd, onRig, onMeasured}) {
         this.container = container;
         this.onSelect = onSelect; // picked a part
         this.onChange = onChange; // handles moved parts: {id: new settings}
@@ -60,6 +60,7 @@ class ModelEditor {
         this.onContext = onMenu; // right click
         this.onToolEnd = onToolEnd; // a live tool finished or was cancelled
         this.onRig = onRig; // what rig mode tells, see rig-editor.js
+        this.onMeasured = onMeasured; // the model's bounds, once everything in it has loaded
         this.rig = null; // a RigEditor while in rig mode
 
         this.renderer = new THREE.WebGLRenderer({antialias: true});
@@ -289,31 +290,52 @@ class ModelEditor {
         (model ? model.parts : []).forEach(part => {
             const obj = buildPart(part, LIB, () => this.setModel(this.model), model);
             obj.visible = !part.hidden;
-            this.showWire(obj);
+            this.showLook(obj);
             if (helpers.has(part.id)) this.makeGhost(obj);
             this.parts.add(obj);
             this.objects.set(part.id, obj);
         });
-        // The floor sits under the model, not through it
         this.box = boxOfParts(this.parts);
+        const loading = model && model.parts.some(p => p.kind === 'mesh' && !p.hidden && !this.objects.get(p.id).children.length);
+        // The floor goes under the model once, and then stays put: moving parts down doesn't take it along
         const bottom = this.box.min.y;
-        this.grid.position.y = Number.isFinite(bottom) ? bottom - 0.2 : 0;
+        if (!this.floorSet && !loading && Number.isFinite(bottom)) {
+            this.grid.position.y = bottom - 0.2;
+            this.floorSet = true;
+        }
         this.select(picked);
+        if (model && !loading && this.onMeasured) this.onMeasured(this.bounds());
         this.dirty = true;
     }
 
-    showWire (obj) {
+    /** Wireframe, and plain colors without textures. Only here: the Scene keeps its look. */
+    showLook (obj) {
+        if (!this.wire && !this.plain) return;
         obj.traverse(o => {
-            if (o.isMesh) {
-                [].concat(o.material).forEach(m => {
-                    m.wireframe = this.wire;
-                });
+            if (!o.isMesh) return;
+            // An imported model's materials are shared with the Scene: change copies of them
+            if (o.userData.partId === undefined && !o.userData.ownMaterial) {
+                o.material = Array.isArray(o.material) ? o.material.map(m => m.clone()) : o.material.clone();
+                o.userData.ownMaterial = true;
             }
+            [].concat(o.material).forEach(m => {
+                m.wireframe = this.wire;
+                if (this.plain && m.map) {
+                    m.map = null;
+                    if (m.color && m.color.getHex() === 0xffffff) m.color.set('#c8cdd6');
+                    m.needsUpdate = true;
+                }
+            });
         });
     }
 
     setWire (on) {
         this.wire = on;
+        if (this.model) this.setModel(this.model);
+    }
+
+    setPlain (on) {
+        this.plain = on;
         if (this.model) this.setModel(this.model);
     }
 

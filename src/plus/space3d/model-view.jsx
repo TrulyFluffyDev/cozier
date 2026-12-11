@@ -64,6 +64,7 @@ const ModelView = ({target}) => {
     const redoRef = useRef([]);
     const overRef = useRef(false);
     const derivedRef = useRef(null);
+    const settlingRef = useRef(false); // while commit measures the model itself
     const mouseRef = useRef({x: 0, y: 0});
     const api = useRef({});
     const [sel, setSelState] = useState([]); // ids of picked parts, the active one last
@@ -74,6 +75,7 @@ const ModelView = ({target}) => {
     const [snap, setSnap] = useState(false);
     const [xray, setXray] = useState(false);
     const [wire, setWire] = useState(false);
+    const [plain, setPlain] = useState(false);
     const [soft, setSoft] = useState(false);
     const [tab, setTab] = useState('item');
     const [popup, setPopup] = useState(null); // a menu at the mouse: {x, y, kind}
@@ -112,6 +114,29 @@ const ModelView = ({target}) => {
      * Save a new model on the object: re-center it, bump the revision, redraw everywhere.
      * `remember: false` changes the last step instead of making a new one; `ids` picks these parts.
      */
+    /** Keep the model's size and middle on it, and move the object along, so the rest stays where it was. */
+    const fitTo = (draft, b, before) => {
+        draft.size = b.size;
+        draft.center = b.center;
+        // An object's position is the middle of its model
+        const shift = sub(b.center, before);
+        const d = apply(rotation(o.yaw, o.pitch, o.roll),
+            [shift[0] * o.sx / 100, shift[1] * o.sy / 100, shift[2] * o.sz / 100]);
+        o.x = round(o.x + d[0]);
+        o.y = round(o.y + d[1]);
+        o.z = round(o.z + d[2]);
+    };
+    /** Once its files have loaded: a model measured wrong before (or while loading) gets its real size. */
+    const settle = b => {
+        if (settlingRef.current || !hasModel(o)) return;
+        const off = (a, c) => !a || a.some((v, i) => Math.abs(v - c[i]) > 0.5);
+        if (!off(o.model.center, b.center) && !off(o.model.size, b.size)) return;
+        const draft = Object.assign({}, o.model);
+        fitTo(draft, b, o.model.center || [0, 0, 0]);
+        o.model = draft;
+        redraw();
+    };
+
     const commit = (next, {remember = true, ids = sel} = {}) => {
         if (remember) {
             undoRef.current.push(now());
@@ -140,17 +165,10 @@ const ModelView = ({target}) => {
         delete o.tex; // it's on the part now
         const editor = editorRef.current;
         if (editor) {
+            settlingRef.current = true;
             editor.setModel(draft, ids);
-            const b = editor.bounds();
-            draft.size = b.size;
-            draft.center = b.center;
-            // An object's position is the middle of its model: move it along, so the rest stays where it was
-            const shift = sub(b.center, before);
-            const d = apply(rotation(o.yaw, o.pitch, o.roll),
-                [shift[0] * o.sx / 100, shift[1] * o.sy / 100, shift[2] * o.sz / 100]);
-            o.x = round(o.x + d[0]);
-            o.y = round(o.y + d[1]);
-            o.z = round(o.z + d[2]);
+            settlingRef.current = false;
+            fitTo(draft, editor.bounds(), before);
         }
         batch(() => {
             setSelState(ids);
@@ -238,6 +256,7 @@ const ModelView = ({target}) => {
                 else if (ids) choose(before.includes(id) ? rest : rest.concat(ids));
             },
             onChange: patches => api.current.patchParts(patches),
+            onMeasured: b => api.current.settle(b),
             onPick: (key, adding) => {
                 const e = api.current.edit;
                 const picked = adding ? new Set(e.picked) : new Set();
@@ -290,12 +309,19 @@ const ModelView = ({target}) => {
     tell(e => e.setSnap(snap), [snap]);
     tell(e => e.setXray(xray), [xray]);
     tell(e => e.setWire(wire), [wire]);
+    tell(e => e.setPlain(plain), [plain]);
     tell(e => {
         e.soft = soft;
     }, [soft]);
     tell(e => e.setPictures(o.refs), [target.id, o.refs]);
     tell(e => e.setRig(rig && {picked: rig.picked, end: rig.end, brush: rig.paint ? brush : null}), [target.id, rig, brush, model]);
     useEffect(() => () => setRig(null), [target.id]);
+
+    // Changed somewhere else (an import in the Scene, undo there, a loaded file): show that
+    useEffect(() => {
+        const editor = editorRef.current;
+        if (editor && editor.model !== model) editor.setModel(model, sel.filter(id => model.parts.some(p => p.id === id)));
+    }, [model]);
 
     useEffect(() => {
         if (!note) return;
@@ -314,7 +340,7 @@ const ModelView = ({target}) => {
         if (adding) picked = pickedBones.filter(x => x !== id).concat(pickedBones.includes(id) || !id ? [] : id);
         setRig(Object.assign({}, rig, {picked, end: end || 'body'}));
     };
-    Object.assign(api.current, {pickBone, commit, model, patchParts});
+    Object.assign(api.current, {pickBone, commit, model, patchParts, settle});
     const openRig = () => {
         setEdit(null);
         setTool('move');
@@ -983,6 +1009,7 @@ const ModelView = ({target}) => {
                 d: duplicate,
                 h: mesh ? null : () => hide(true),
                 n: meshTools.outside,
+                t: () => setPlain(!plain),
                 z: () => setWire(!wire)}[key];
         }
         const t = TOOLS.find(x => x[3] === key);
@@ -1119,6 +1146,7 @@ const ModelView = ({target}) => {
                 <span className={styles.sep} />
                 {iconTool('xray', 'X-ray (Alt+Z)', xray, () => setXray(!xray))}
                 {iconTool('world', 'Wireframe (Z)', wire, () => setWire(!wire))}
+                {iconTool('texture', 'Textures (Shift+T)', !plain, () => setPlain(!plain))}
                 <span className={styles.sep} />
                 {iconTool('undo', 'Undo (Ctrl+Z)', false, undo, !undoRef.current.length)}
                 {iconTool('redo', 'Redo (Ctrl+Shift+Z)', false, redo, !redoRef.current.length)}

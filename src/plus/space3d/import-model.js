@@ -371,7 +371,7 @@ const pack = async scene => {
         if (blob.size <= MAX_KEEP) return toBase64(await blob.arrayBuffer());
         if (!textures.size) break;
     }
-    throw new Error('it has too much detail to keep in a project (12 MB)');
+    throw new Error('it has too much detail to keep in a project (over 12 MB). Make a lighter copy first, like with Decimate in Blender.');
 };
 
 const boundsOf = scene => {
@@ -616,6 +616,10 @@ const importModels = async (list, sure) => {
                 let reason = why(e);
                 if (bin) reason = `${bin} is missing. Import the whole folder it's in.`;
                 else if (/draco|meshopt|ktx2/i.test(reason)) reason = 'it\'s compressed. Save it again without compression.';
+                else if (!f.file.size) reason = 'the file is empty.';
+                else if (/JSON|typed array|magic|version|Unexpected|Invalid|out of bounds|not a|undefined|null/i.test(reason)) {
+                    reason = `it's damaged, or not really a .${extOf(f.path)} file. Try saving it again.`;
+                }
                 notes.push(`Couldn't read ${stemOf(f.path)}.${extOf(f.path)}: ${reason}`);
             }
         }

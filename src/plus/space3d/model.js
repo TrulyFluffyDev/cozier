@@ -454,6 +454,7 @@ const disposeModel = group => {
         }
         if (o.isSkinnedMesh && o.skeleton) o.skeleton.dispose();
         if (o.isMesh && o.geometry.userData.own) o.geometry.dispose();
+        if (o.isMesh && o.userData.ownMaterial) [].concat(o.material).forEach(m => m.dispose());
         if (o.isMesh && o.userData.partId === undefined) return; // imported mesh internals
         if (o.isMesh && o.material && o.material.dispose) o.material.dispose();
         if (o.isMesh && o.geometry.userData.face) o.geometry.dispose();
@@ -464,7 +465,9 @@ const disposeModel = group => {
 const boxOfParts = partsGroup => {
     const box = new THREE.Box3();
     const p = new THREE.Vector3();
-    partsGroup.updateWorldMatrix(true, true);
+    partsGroup.updateWorldMatrix(true, false);
+    // Not updateWorldMatrix for the rest: only updateMatrixWorld tells a bending mesh where its bones are
+    partsGroup.updateMatrixWorld(true);
     const visit = o => {
         if (o.userData.helper) return;
         const at = o.isMesh && o.geometry.attributes.position;
@@ -593,7 +596,14 @@ const exportModel = (object, format, model) => {
         return Promise.resolve(new Blob([new OBJExporter().parse(object)], {type: 'text/plain'}));
     }
     if (format === 'stl') {
-        return Promise.resolve(new Blob([new STLExporter().parse(object, {binary: true})], {type: 'model/stl'}));
+        // .stl files have Z up (3D printers, and Cozier reads them that way too)
+        const upright = new THREE.Group();
+        upright.rotation.x = Math.PI / 2;
+        upright.add(object);
+        upright.updateMatrixWorld(true);
+        const blob = new Blob([new STLExporter().parse(upright, {binary: true})], {type: 'model/stl'});
+        upright.remove(object);
+        return Promise.resolve(blob);
     }
     const clips = clipsOf(object, model);
     object.traverse(o => {
