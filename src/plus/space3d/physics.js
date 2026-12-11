@@ -46,7 +46,8 @@ const collider = target => {
     const k = r.colKey;
     if (k && k.yaw === o.yaw && k.pitch === o.pitch && k.roll === o.roll && k.sx === o.sx && k.sy === o.sy &&
         k.sz === o.sz && k.shape === o.shape && k.body === o.body && k.model === o.model &&
-        k.rev === (o.model ? o.model.rev : 0) && k.hitbox === o.hitbox) return r.col;
+        k.rev === (o.model ? o.model.rev : 0) && k.hitbox === o.hitbox && k.flat === o.flatSize &&
+        k.face === o.face) return r.col;
     r.colKey = {yaw: o.yaw,
         pitch: o.pitch,
         roll: o.roll,
@@ -57,6 +58,8 @@ const collider = target => {
         body: o.body,
         model: o.model,
         rev: o.model ? o.model.rev : 0,
+        flat: o.flatSize,
+        face: o.face,
         hitbox: o.hitbox}; // hitboxes are replaced, never changed in place
     r.col = colliderOf(o);
     return r.col;
@@ -541,7 +544,12 @@ const simulate = (runtime, dt) => {
     }
     frameSolids = null;
     movers.forEach(t => {
-        rt(t).walk = null;
+        const r = rt(t);
+        r.walk = null;
+        if (typeof r.lane === 'number' && t.cozier3d.z !== r.lane) { // 2.5D: stays on its line
+            t.cozier3d.z = r.lane;
+            r.vz = 0;
+        }
     });
 };
 

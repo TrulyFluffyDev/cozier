@@ -9,10 +9,16 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/examples/jsm/exporters/GLTFExporter.js';
+import {OBJExporter} from 'three/examples/jsm/exporters/OBJExporter.js';
+import {STLExporter} from 'three/examples/jsm/exporters/STLExporter.js';
+import {FBXLoader} from 'three/examples/jsm/loaders/FBXLoader.js';
 import {OBJLoader} from 'three/examples/jsm/loaders/OBJLoader.js';
+import {STLLoader} from 'three/examples/jsm/loaders/STLLoader.js';
 
 import {fromTriangles, primitive, toTriangles} from './poly';
 import {helpersOf, meshWith} from './modifiers';
+import {applyTexture} from './textures';
+import {movesOf} from './rig';
 
 const MAX_IMPORT = 12 * 1024 * 1024;
 const MAX_EDIT = 6000; // triangles of an imported mesh that can be edited, and that physics follows exactly
@@ -20,7 +26,8 @@ const MAX_EDIT = 6000; // triangles of an imported mesh that can be edited, and 
 let nextId = 1;
 const partId = () => `p${Date.now().toString(36)}${(nextId++).toString(36)}`;
 
-const hasModel = o => !!(o && o.model && o.model.parts && o.model.parts.length);
+/** Whether an object shows its model (a 2D sprite keeps its model, but doesn't show it). */
+const hasModel = o => !!(o && o.shape !== 'sprite' && o.model && o.model.parts && o.model.parts.length);
 
 /** A shape part with sensible defaults. */
 const makePart = (shape, patch) => Object.assign({
@@ -44,7 +51,8 @@ const makePart = (shape, patch) => Object.assign({
 /** Start a model from what the object looks like now (one part). */
 const modelFromObject = o => ({
     rev: 1,
-    parts: [makePart(o.shape, {name: 'Body', color: o.color, material: o.material})],
+    parts: [makePart(o.shape === 'sprite' ? 'box' : o.shape,
+        Object.assign({name: 'Body', color: o.color, material: o.material}, o.tex ? {tex: o.tex} : null))],
     size: [100, 100, 100],
     center: [0, 0, 0]
 });
@@ -205,6 +213,7 @@ const buildPart = (part, lib, onLoaded, model) => {
         obj.castShadow = part.material !== 'glass' && part.material !== 'glow';
         obj.receiveShadow = true;
     }
+    if (obj.isMesh && part.tex) applyTexture(obj, part.tex, [part.sx / 100, part.sy / 100, part.sz / 100]);
     obj.userData.partId = part.id;
     placePart(obj, part);
     return obj;
@@ -222,12 +231,42 @@ const buildModel = (model, lib, onLoaded) => {
     const inner = new THREE.Group();
     const helpers = helpersOf(model);
     model.parts.forEach(part => {
-        if (!helpers.has(part.id)) inner.add(buildPart(part, lib, onLoaded, model));
+        if (!helpers.has(part.id) && !part.hidden) inner.add(buildPart(part, lib, onLoaded, model));
     });
     const c = model.center || [0, 0, 0];
     inner.position.set(-c[0], -c[1], -c[2]);
     outer.add(inner);
+    outer.userData.parts = inner.children;
     return outer;
+};
+
+const matrix = new THREE.Matrix4();
+
+/**
+ * Put built parts where a pose wants them.
+ * @param {THREE.Object3D[]} parts built parts (each knows its `partId`)
+ * @param {object} model the model
+ * @param {?object} pose {partId: {r, p, s}}, or null for the model as it was made
+ */
+const applyPose = (parts, model, pose) => {
+    const moves = pose ? movesOf(model, pose) : null;
+    parts.forEach(obj => {
+        if (obj.userData.partId === undefined) return;
+        if (!obj.userData.rest) {
+            obj.updateMatrix();
+            obj.userData.rest = obj.matrix.clone();
+            obj.matrixAutoUpdate = false;
+        }
+        const move = moves && moves.get(obj.userData.partId);
+        if (move) {
+            const {m, t} = move;
+            matrix.set(m[0], m[1], m[2], t[0], m[3], m[4], m[5], t[1], m[6], m[7], m[8], t[2], 0, 0, 0, 1);
+            obj.matrix.multiplyMatrices(matrix, obj.userData.rest);
+        } else {
+            obj.matrix.copy(obj.userData.rest);
+        }
+        obj.matrixWorldNeedsUpdate = true;
+    });
 };
 
 /** Free the materials of a built model (shared geometry and imported meshes stay cached). */
@@ -239,7 +278,7 @@ const disposeModel = group => {
         }
         if (o.isMesh && o.userData.partId === undefined) return; // imported mesh internals
         if (o.isMesh && o.material && o.material.dispose) o.material.dispose();
-        if (o.isMesh && o.geometry.userData.face) o.geometry.dispose();
+        if (o.isMesh && (o.geometry.userData.face || o.geometry.userData.own)) o.geometry.dispose();
     });
 };
 
@@ -295,6 +334,9 @@ const toPoly = part => {
         sx: part.sx,
         sy: part.sy,
         sz: part.sz};
+    ['tex', 'role', 'joint', 'hidden'].forEach(k => {
+        if (part[k]) common[k] = part[k];
+    });
     if (part.kind !== 'mesh') {
         return Object.assign(common, {color: part.color,
             material: part.material,
@@ -323,8 +365,58 @@ const exportGlb = object => new Promise((resolve, reject) => {
         reject, {binary: true});
 });
 
+const FORMATS = ['glb', 'gltf', 'obj', 'fbx', 'stl'];
+const ACCEPT = FORMATS.map(f => `.${f}`).join();
+
 /**
- * Read a .glb, .gltf (self-contained) or .obj file into a mesh part, sized to one cube.
+ * Save a built model as a file.
+ * @param {THREE.Object3D} object what to save
+ * @param {string} format 'glb' (with colors and pictures), 'obj' or 'stl'
+ * @return {Promise<Blob>} the file
+ */
+const exportModel = (object, format) => {
+    object.updateMatrixWorld(true);
+    if (format === 'obj') {
+        return Promise.resolve(new Blob([new OBJExporter().parse(object)], {type: 'text/plain'}));
+    }
+    if (format === 'stl') {
+        return Promise.resolve(new Blob([new STLExporter().parse(object, {binary: true})], {type: 'model/stl'}));
+    }
+    return exportGlb(object);
+};
+
+/** Loaders want to fetch the pictures next to a file; inside a page there are none. */
+const readScene = async (file, ext) => {
+    if (ext === 'obj') return new OBJLoader().parse(await file.text());
+    if (ext === 'stl') {
+        const g = new STLLoader().parse(await file.arrayBuffer());
+        g.deleteAttribute('color');
+        const group = new THREE.Group();
+        group.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({color: '#c8cdd6'})));
+        group.rotation.x = -Math.PI / 2; // .stl files have Z up
+        return group;
+    }
+    if (ext === 'fbx') {
+        const group = new FBXLoader().parse(await file.arrayBuffer(), '');
+        group.traverse(o => {
+            if (!o.isMesh) return;
+            // Old-style materials don't survive saving: keep their color and picture
+            const list = [].concat(o.material).map(m => new THREE.MeshStandardMaterial({color: m.color,
+                map: m.map && m.map.image ? m.map : null,
+                roughness: 0.8}));
+            o.material = Array.isArray(o.material) ? list : list[0];
+        });
+        return group;
+    }
+    if (ext === 'gltf') {
+        const text = await file.text();
+        return new Promise((resolve, reject) => new GLTFLoader().parse(text, '', g => resolve(g.scene), reject));
+    }
+    return parseGlb(await file.arrayBuffer());
+};
+
+/**
+ * Read a 3D file into a mesh part, sized to one cube.
  * @param {File} file the file
  * @return {Promise<object>} the new part
  */
@@ -332,18 +424,8 @@ const importModelFile = async file => {
     if (file.size > MAX_IMPORT) throw new Error('That model is too big (12 MB max).');
     const ext = file.name.split('.').pop()
         .toLowerCase();
-    let scene;
-    if (ext === 'obj') {
-        scene = new OBJLoader().parse(await file.text());
-    } else if (ext === 'gltf') {
-        scene = await new Promise((resolve, reject) => {
-            file.text().then(text => new GLTFLoader().parse(text, '', gltf => resolve(gltf.scene), reject));
-        });
-    } else if (ext === 'glb') {
-        scene = await parseGlb(await file.arrayBuffer());
-    } else {
-        throw new Error('Use a .glb, .gltf or .obj file.');
-    }
+    if (!FORMATS.includes(ext)) throw new Error(`Use a ${FORMATS.map(f => `.${f}`).join(', ')} file.`);
+    const scene = await readScene(file, ext);
     // Keep it as .glb inside the project, whatever the source format was
     const blob = await exportGlb(scene);
     const data = toBase64(await blob.arrayBuffer());
@@ -384,13 +466,15 @@ const copyPart = (part, patch) => {
 };
 
 export {
+    ACCEPT,
     MAX_IMPORT,
+    applyPose,
     boxOfParts,
     buildModel,
     buildPart,
     copyPart,
     disposeModel,
-    exportGlb,
+    exportModel,
     hasModel,
     importModelFile,
     makePart,

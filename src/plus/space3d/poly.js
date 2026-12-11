@@ -113,30 +113,37 @@ const arc = (r, y, from, to, steps) => {
     return list;
 };
 
-const primitive = shape => {
+/**
+ * A starting shape.
+ * @param {string} shape its name
+ * @param {number} n how many sides the round ones get
+ * @return {object} the mesh
+ */
+const primitive = (shape, n = 16) => {
     switch (shape) {
     case 'plane': return {v: [-50, 0, -50, 50, 0, -50, 50, 0, 50, -50, 0, 50], f: [[3, 2, 1, 0]]};
-    case 'sphere': return lathe(arc(50, 0, 90, -90, 8), 16);
-    case 'cylinder': return lathe([[50, 50], [50, -50]], 16);
-    case 'cone': return lathe([[0, 50], [50, -50]], 16);
-    case 'capsule': return lathe(arc(40, 10, 90, 0, 4).concat(arc(40, -10, 0, -90, 4)), 16);
+    case 'sphere': return lathe(arc(50, 0, 90, -90, Math.max(2, Math.round(n / 2))), n);
+    case 'cylinder': return lathe([[50, 50], [50, -50]], n);
+    case 'cone': return lathe([[0, 50], [50, -50]], n);
+    case 'capsule': return lathe(arc(40, 10, 90, 0, Math.max(1, Math.round(n / 4)))
+        .concat(arc(40, -10, 0, -90, Math.max(1, Math.round(n / 4)))), n);
     case 'wedge': return {v: [-50, -50, 50, 50, -50, 50, 50, -50, -50, -50, -50, -50, 50, 50, -50, -50, 50, -50],
         f: [[0, 1, 4, 5], [3, 2, 1, 0], [2, 3, 5, 4], [1, 2, 4], [3, 0, 5]]};
     case 'torus': {
         const mesh = {v: [], f: []};
-        const n = 20;
-        const m = 8;
-        for (let i = 0; i < n; i++) {
-            const a = i / n * Math.PI * 2;
+        const around = Math.round(n * 1.25);
+        const m = Math.max(3, Math.round(n / 2));
+        for (let i = 0; i < around; i++) {
+            const a = i / around * Math.PI * 2;
             for (let j = 0; j < m; j++) {
                 const b = j / m * Math.PI * 2;
                 const r = 36 + (Math.cos(b) * 14);
                 push(mesh, [Math.cos(a) * r, Math.sin(a) * r, Math.sin(b) * 14]);
             }
         }
-        for (let i = 0; i < n; i++) {
+        for (let i = 0; i < around; i++) {
             for (let j = 0; j < m; j++) {
-                const i2 = (i + 1) % n;
+                const i2 = (i + 1) % around;
                 const j2 = (j + 1) % m;
                 mesh.f.push([(i * m) + j, (i2 * m) + j, (i2 * m) + j2, (i * m) + j2]);
             }

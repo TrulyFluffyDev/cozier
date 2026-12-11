@@ -25,6 +25,7 @@ import {EXTENSION_ID as PARTICLES_ID, createParticles} from '../plus/extensions/
 import {SPACE3D_EXTENSIONS} from '../plus/space3d/blocks';
 import {install as installSpace3D} from '../plus/space3d/state';
 import {install as installPhysics3D} from '../plus/space3d/physics';
+import {install as installAnimator3D} from '../plus/space3d/animator';
 
 /**
  * List of fonts that could be used by security prompts.
@@ -76,6 +77,7 @@ const vmManagerHOC = function (WrappedComponent) {
                 // plus: 3D space (its blocks only show in 3D projects)
                 installSpace3D(this.props.vm);
                 installPhysics3D(this.props.vm.runtime);
+                installAnimator3D(this.props.vm.runtime);
                 SPACE3D_EXTENSIONS.forEach(([id, create]) =>
                     this.props.vm.extensionManager.addBuiltinExtension(id, create()));
                 // plus: Cozier features are part of the editor, not add-ons: their blocks are always there

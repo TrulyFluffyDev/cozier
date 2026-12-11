@@ -31,6 +31,12 @@
     border-radius: 0;
 }
 
+/* Panels touch each other here, so none of them have round corners */
+:global(html.cozier-engine) [class*="gui_tabs_"] [class*="react-tabs__tab-panel--selected"] > *,
+:global(html.cozier-engine) [class*="asset-panel_wrapper_"] {
+    border-radius: 0 !important;
+}
+
 .anchor {
     grid-area: main;
     pointer-events: none;
@@ -126,6 +132,14 @@
 
 .item:hover {
     background: var(--looks-transparent, rgba(94, 158, 230, 0.12));
+}
+
+.item-inside {
+    padding-left: 1.25rem;
+}
+
+.item-over {
+    box-shadow: inset 0 0 0 1px var(--looks-secondary);
 }
 
 .item-selected,
@@ -445,6 +459,13 @@
     text-align: left;
     white-space: nowrap;
     cursor: pointer;
+}
+
+.menu-swatch {
+    flex-shrink: 0;
+    width: 0.875rem;
+    height: 0.875rem;
+    border-radius: 0.1875rem;
 }
 
 .menu-item span {
@@ -1038,11 +1059,20 @@
     flex-shrink: 0;
 }
 
-.edit-toggle {
+.mode-select {
+    height: 1.375rem;
+    margin: 0 0.25rem 0 0.125rem;
+    padding: 0 0.25rem;
+    border: 1px solid var(--ui-black-transparent);
+    border-radius: 0.1875rem;
+    background: var(--ui-secondary);
+    color: inherit;
+    font: inherit;
     font-weight: 600;
 }
 
-.model-bar button:disabled {
+.model-bar button:disabled,
+.shelf button:disabled {
     opacity: 0.35;
     cursor: default;
 }
@@ -1056,24 +1086,324 @@
 .model-body {
     flex: 1;
     display: grid;
-    grid-template-columns: 8.5rem minmax(0, 1fr) var(--engine-right, 14.5rem);
+    grid-template-columns: minmax(0, 1fr) var(--engine-right, 14.5rem);
+    grid-template-rows: minmax(0, 1fr);
     min-height: 0;
 }
 
-.parts,
 .part-props {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
+    border-left: 1px solid var(--ui-black-transparent);
+}
+
+.outliner {
+    flex: 0 1 auto;
+    min-height: 4rem;
+    max-height: 40%;
+    padding: 0.125rem 0;
     overflow-y: auto;
 }
 
-.parts {
+.outliner .item {
+    gap: 0.125rem;
+    padding: 0 0.125rem;
+}
+
+.prop-tabs {
+    display: flex;
+    flex-shrink: 0;
+    height: 1.625rem;
+    border-top: 1px solid var(--ui-black-transparent);
+    border-bottom: 1px solid var(--ui-black-transparent);
+}
+
+.prop-tabs button {
+    flex: 1;
+    padding: 0;
+}
+
+.prop-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-height: 0;
+    padding: 0.5rem;
+    overflow-y: auto;
+}
+
+.prop-body > * {
+    flex-shrink: 0;
+}
+
+.prop-title {
+    margin-top: 0.375rem;
+    font-weight: 600;
+}
+
+/* ---------- 2D Sprites ---------- */
+:global(html.cozier-sprites-view) [class*="gui_editor-wrapper_"] > [class*="gui_tabs_"] {
+    margin-top: 1.75rem;
+}
+
+.sprite-bar {
+    grid-area: main;
+    align-self: start;
+    z-index: 3;
+    background: var(--ui-primary);
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    overflow: visible;
+}
+
+.sprite-bar .view-tab {
+    height: 100%;
+}
+
+.no-sprite {
+    grid-area: main;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: var(--ui-primary);
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    overflow-y: auto;
+}
+
+.no-sprite .menu-item,
+.no-sprite .menu-line {
+    flex-shrink: 0;
+    width: 12rem;
+}
+
+/* ---------- Animate ---------- */
+.anim-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.anim-main .model-viewport {
+    flex: 1;
+}
+
+.anim-props {
+    flex: 1;
+    min-height: 0;
+    border-top: 1px solid var(--ui-black-transparent);
+    overflow-y: auto;
+}
+
+.transport {
+    display: flex;
+    align-items: center;
+    gap: 0.125rem;
+    flex-shrink: 0;
+    height: 1.75rem;
+    padding: 0 0.375rem;
+    border-top: 1px solid var(--ui-black-transparent);
+}
+
+.transport .tool,
+.model-bar .tool {
+    width: 1.5rem;
+    height: 1.5rem;
+}
+
+.transport button:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.transport .select {
+    flex: 0 0 auto;
+    width: 9rem;
+}
+
+.clock {
+    min-width: 3.25rem;
+    padding: 0 0.25rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.timeline {
+    display: flex;
+    flex-shrink: 0;
+    max-height: 11rem;
+    border-top: 1px solid var(--ui-black-transparent);
+    overflow-y: auto;
+    user-select: none;
+}
+
+.line-names {
+    flex-shrink: 0;
+    width: 7.5rem;
     border-right: 1px solid var(--ui-black-transparent);
 }
 
-.part-props {
-    border-left: 1px solid var(--ui-black-transparent);
+.line-name,
+.line {
+    height: 1.25rem;
+    line-height: 1.25rem;
+}
+
+.line-name {
+    display: block;
+    min-height: 0;
+    padding: 0 0.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.lines {
+    flex: 1;
+    min-width: 0;
+    padding: 0 0.875rem;
+    cursor: pointer;
+    touch-action: none;
+}
+
+.line-area {
+    position: relative;
+    min-height: 100%;
+}
+
+.line {
+    position: relative;
+    box-shadow: 0 1px 0 var(--ui-black-transparent);
+}
+
+.line-on {
+    background: rgba(127, 140, 165, 0.14);
+}
+
+.ruler {
+    font-size: 0.625rem;
+    opacity: 0.7;
+}
+
+.ruler span {
+    position: absolute;
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+
+.key {
+    position: absolute;
+    top: 50%;
+    z-index: 1;
+    width: 0.5625rem;
+    height: 0.5625rem;
+    margin: -0.28125rem 0 0 -0.28125rem;
+    padding: 0;
+    border: 1px solid rgba(0, 0, 0, 0.45);
+    border-radius: 1px;
+    background: #cfd6e4;
+    transform: rotate(45deg);
+    cursor: ew-resize;
+    touch-action: none;
+}
+
+.key-all {
+    background: #8f9ab0;
+}
+
+.key-on {
+    background: #ffa53a;
+}
+
+.playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--looks-secondary);
+    pointer-events: none;
+}
+
+/* Tools down the left side of a view */
+.shelf {
+    position: absolute;
+    top: 0.375rem;
+    left: 0.375rem;
+    display: flex;
+    flex-direction: column;
+    padding: 0.125rem;
+    border-radius: 0.25rem;
+    background: var(--ui-primary);
+    color: var(--text-primary);
+}
+
+.shelf .tool {
+    width: 1.625rem;
+    height: 1.625rem;
+}
+
+/* The last tool's numbers */
+.adjust {
+    position: absolute;
+    bottom: 0.375rem;
+    left: 0.375rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    width: 14rem;
+    padding: 0.125rem 0.5rem 0.5rem;
+    border-radius: 0.25rem;
+    background: var(--ui-primary);
+    color: var(--text-primary);
+}
+
+.adjust-head {
+    display: flex;
+    align-items: center;
+    height: 1.5rem;
+    margin-right: -0.375rem;
+    font-weight: 600;
+}
+
+.swatches,
+.tex-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 0.1875rem;
+}
+
+.tex-grid {
+    grid-template-columns: repeat(7, 1fr);
+}
+
+.swatches button,
+.tex-grid button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 1;
+    min-width: 0;
+    padding: 0;
+    border: 1px solid var(--ui-black-transparent);
+    border-radius: 0.1875rem;
+    background-color: var(--ui-secondary);
+    background-size: cover;
+    color: inherit;
+    cursor: pointer;
+}
+
+.swatches .swatch-on,
+.tex-grid .swatch-on {
+    box-shadow: 0 0 0 2px var(--looks-secondary);
+}
+
+.tex-grid .tex-none {
+    background-image: linear-gradient(to top right, transparent 46%, #e5484d 46%, #e5484d 54%, transparent 54%);
 }
 
 .swatch {
@@ -1090,10 +1420,6 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-}
-
-.model-viewport > canvas {
-    display: block;
 }
 
 .note {
@@ -1120,4 +1446,9 @@
 
 .modifier-off {
     opacity: 0.5;
+}
+
+/* The picture of the sprite behind the blocks: a 3D object has none */
+:global(html.cozier-engine [class*="gui_watermark_"]) {
+    display: none;
 }

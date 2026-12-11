@@ -1,39 +1,49 @@
+import classNames from 'classnames';
 import PropTypes from 'prop-types';
 import React, {useEffect, useRef, useState} from 'react';
 
 import {DEFAULTS, PRESETS, normalize, update, look, emit, spawn} from './engine';
 import {subscribe, getTypes, setTypes, getMyPresets, setMyPresets} from './types';
+import Icon from '../space3d/icons.jsx';
+import Menu from '../space3d/menu.jsx';
+import {Row, Section, Select, Toggle} from '../space3d/fields.jsx';
+import ui from '../space3d/engine.css';
 import styles from './particles-tab.css';
 
-// [key, label, min, max, step, simple?]
+// [key, label, min, max, step]
 const SECTIONS = [
-    ['Emission', [
-        ['rate', 'Rate / second', 0, 300, 1, true],
-        ['burst', 'Burst on start', 0, 300, 1, false],
-        ['life', 'Lifetime (s)', 0.05, 10, 0.05, true],
-        ['lifeVar', 'Lifetime variety %', 0, 100, 1, false],
-        ['max', 'Max alive', 10, 3000, 10, false]
+    ['Emission', true, [
+        ['rate', 'Per second', 0, 300, 1],
+        ['life', 'Lifetime s', 0.05, 10, 0.05]
     ]],
-    ['Motion', [
-        ['speed', 'Speed', 0, 30, 0.1, true],
-        ['speedVar', 'Speed variety %', 0, 100, 1, false],
-        ['direction', 'Direction °', -180, 180, 1, true],
-        ['spread', 'Spread °', 0, 360, 1, true],
-        ['gravity', 'Gravity', -1, 1, 0.01, true],
-        ['wind', 'Wind', -1, 1, 0.01, false],
-        ['drag', 'Drag %', 0, 20, 0.5, false],
-        ['areaW', 'Spawn area width', 0, 480, 1, false],
-        ['areaH', 'Spawn area height', 0, 360, 1, false]
+    ['Motion', true, [
+        ['speed', 'Speed', 0, 30, 0.1],
+        ['direction', 'Direction °', -180, 180, 1],
+        ['spread', 'Spread °', 0, 360, 1],
+        ['gravity', 'Gravity', -1, 1, 0.01]
     ]],
-    ['Look', [
-        ['size', 'Start size', 0.5, 80, 0.5, true],
-        ['endSize', 'End size', 0, 80, 0.5, true],
-        ['sizeVar', 'Size variety %', 0, 100, 1, false],
-        ['opacity', 'Start opacity %', 0, 100, 1, false],
-        ['endOpacity', 'End opacity %', 0, 100, 1, false],
-        ['hueVar', 'Color variety °', 0, 180, 1, false]
+    ['Size', true, [
+        ['size', 'Start', 0.5, 80, 0.5],
+        ['endSize', 'End', 0, 80, 0.5]
+    ]],
+    ['Variety', false, [
+        ['lifeVar', 'Lifetime %', 0, 100, 1],
+        ['speedVar', 'Speed %', 0, 100, 1],
+        ['sizeVar', 'Size %', 0, 100, 1],
+        ['hueVar', 'Color °', 0, 180, 1]
+    ]],
+    ['More', false, [
+        ['burst', 'Start burst', 0, 300, 1],
+        ['max', 'Most alive', 10, 3000, 10],
+        ['areaW', 'Area width', 0, 480, 1],
+        ['areaH', 'Area height', 0, 360, 1],
+        ['wind', 'Wind', -1, 1, 0.01],
+        ['drag', 'Drag %', 0, 20, 0.5],
+        ['opacity', 'Opacity %', 0, 100, 1],
+        ['endOpacity', 'End opacity', 0, 100, 1]
     ]]
 ];
+const BACKGROUNDS = [['dark', 'Dark'], ['light', 'Light'], ['stage', 'Backdrop']];
 
 const clean = s => {
     const out = {};
@@ -50,13 +60,16 @@ const uniqueName = (names, base) => {
     return `${base} ${i}`;
 };
 
-const Field = ({field, value, onChange}) => {
-    const [key, label, min, max, step] = field;
-    return (
-        <label className={styles.field}>
-            <span className={styles.fieldLabel}>{label}</span>
+const swatchOf = preset => {
+    const s = normalize(preset);
+    return `linear-gradient(135deg, ${s.color}, ${s.endColor})`;
+};
+
+/** A slider with a number you can also type. */
+const Field = ({field: [key, label, min, max, step], value, onChange}) => (
+    <Row label={label}>
+        <div className={ui.slider}>
             <input
-                className={styles.range}
                 type="range"
                 min={min}
                 max={max}
@@ -71,9 +84,9 @@ const Field = ({field, value, onChange}) => {
                 value={value}
                 onChange={e => onChange(key, Number(e.target.value))}
             />
-        </label>
-    );
-};
+        </div>
+    </Row>
+);
 Field.propTypes = {
     field: PropTypes.array, // eslint-disable-line react/forbid-prop-types
     onChange: PropTypes.func,
@@ -81,7 +94,7 @@ Field.propTypes = {
 };
 
 // Live preview: the same engine the blocks use, drawn with canvas 2D
-const Preview = ({settings, vm, bg}) => {
+const Preview = ({settings, vm, bg, onBg}) => {
     const canvasRef = useRef(null);
     const areaRef = useRef(null);
     const [fit, setFit] = useState(null);
@@ -216,31 +229,41 @@ const Preview = ({settings, vm, bg}) => {
                     onPointerMove={moveEmitter}
                 />
             </div>
-            <div className={styles.previewBar}>
+            <div className={ui.transport}>
                 <button
-                    className={styles.button}
+                    className={classNames(ui.tool, {[ui.toolOn]: !paused})}
+                    title={paused ? 'Play' : 'Pause'}
                     onClick={() => {
                         state.current.paused = !paused;
                         setPaused(!paused);
                     }}
-                >{paused ? '▶ Play' : '❚❚ Pause'}</button>
+                ><Icon name={paused ? 'play' : 'pause'} /></button>
                 <button
-                    className={styles.button}
+                    className={ui.tool}
+                    title="Burst"
                     onClick={burst}
-                >{'✷ Burst'}</button>
+                ><Icon name="sparkle" /></button>
                 <button
-                    className={styles.button}
+                    className={ui.tool}
+                    title="Clear"
                     onClick={() => {
                         state.current.particles = [];
                     }}
-                >{'Clear'}</button>
-                <span className={styles.muted}>{`${count} alive · drag to move`}</span>
+                ><Icon name="trash" /></button>
+                <span className={ui.clock}>{count}</span>
+                <span className={ui.grow} />
+                <Select
+                    value={bg}
+                    options={BACKGROUNDS}
+                    onChange={onBg}
+                />
             </div>
         </div>
     );
 };
 Preview.propTypes = {
     bg: PropTypes.string,
+    onBg: PropTypes.func,
     settings: PropTypes.object, // eslint-disable-line react/forbid-prop-types
     vm: PropTypes.object // eslint-disable-line react/forbid-prop-types
 };
@@ -262,9 +285,8 @@ const ParticlesTab = ({vm, onActivateTab}) => {
     const types = getTypes(runtime);
     const names = Object.keys(types);
     const [selected, setSelected] = useState(names[0] || null);
-    const [advanced, setAdvanced] = useState(false);
+    const [naming, setNaming] = useState(null);
     const [bg, setBg] = useState('dark');
-    const [newOpen, setNewOpen] = useState(false);
     const name = types[selected] ? selected : names[0] || null;
     const settings = name ? normalize(types[name]) : null;
     const myPresets = getMyPresets();
@@ -273,253 +295,180 @@ const ParticlesTab = ({vm, onActivateTab}) => {
         const n = uniqueName(names, base);
         setTypes(runtime, Object.assign({}, types, {[n]: clean(normalize(preset))}));
         setSelected(n);
-        setNewOpen(false);
     };
     const change = (key, value) => {
         setTypes(runtime, Object.assign({}, types, {[name]: Object.assign({}, clean(settings), {[key]: value})}));
     };
-    const rename = next => {
+    const rename = (from, next) => {
         const n = String(next).trim()
             .slice(0, 40);
-        if (!n || n === name || names.indexOf(n) !== -1) return;
+        if (!n || n === from || names.indexOf(n) !== -1) return;
         const out = {};
         names.forEach(k => {
-            out[k === name ? n : k] = types[k];
+            out[k === from ? n : k] = types[k];
         });
         setTypes(runtime, out);
         setSelected(n);
     };
-    const remove = () => {
+    const remove = n => {
         // eslint-disable-next-line no-alert
-        if (!window.confirm(`Delete the particle type "${name}"? Blocks that use it will fall back to sparks.`)) return;
+        if (!window.confirm(`Delete the particle type "${n}"? Blocks that use it will fall back to sparks.`)) return;
         const out = Object.assign({}, types);
-        delete out[name];
+        delete out[n];
         setTypes(runtime, out);
         setSelected(Object.keys(out)[0] || null);
     };
+    const keep = () => setMyPresets(Object.assign({}, myPresets, {[name]: clean(settings)}));
+    const forget = p => {
+        const next = Object.assign({}, myPresets);
+        delete next[p];
+        setMyPresets(next);
+        setVersion(v => v - 0.5);
+    };
+    const own = Object.keys(myPresets);
+    const presetItems = Object.keys(PRESETS).map(p => ({label: p,
+        swatch: swatchOf(PRESETS[p]),
+        onClick: () => create(p, PRESETS[p])}));
+    const addItems = [
+        {title: 'Presets'},
+        ...presetItems,
+        ...(own.length ? [{title: 'Mine'}] : []),
+        ...own.map(p => ({label: p, swatch: swatchOf(myPresets[p]), onClick: () => create(p, myPresets[p])}))
+    ];
+    const moreItems = settings ? [
+        {label: 'Show its blocks', icon: 'code', onClick: () => showParticleBlocks(onActivateTab)},
+        {label: 'Duplicate', icon: 'copy', onClick: () => create(name, settings)},
+        myPresets[name] ? {label: 'Remove from my presets', onClick: () => forget(name)} :
+            {label: 'Add to my presets', hint: 'For other projects on this device', onClick: keep},
+        '-',
+        {label: 'Delete', icon: 'trash', onClick: () => remove(name)}
+    ] : [];
 
     return (
         <div className={styles.tab}>
-            <div className={styles.list}>
-                <div className={styles.listHead}>
-                    <span className={styles.title}>{'Particles'}</span>
-                    <div className={styles.newWrap}>
-                        <button
-                            className={styles.primary}
-                            onClick={() => setNewOpen(!newOpen)}
-                        >{'+ New'}</button>
-                        {newOpen ? (
-                            <div className={styles.menu}>
-                                <div className={styles.menuLabel}>{'Presets'}</div>
-                                {Object.keys(PRESETS).map(p => (
-                                    <button
-                                        key={p}
-                                        className={styles.menuItem}
-                                        onClick={() => create(p, PRESETS[p])}
-                                    >
-                                        <span
-                                            className={styles.swatch}
-                                            style={{background: `linear-gradient(135deg, ${normalize(PRESETS[p]).color}, ${normalize(PRESETS[p]).endColor})`}}
-                                        />
-                                        {p}
-                                    </button>
-                                ))}
-                                {Object.keys(myPresets).length ? <div className={styles.menuLabel}>{'My presets'}</div> : null}
-                                {Object.keys(myPresets).map(p => (
-                                    <div
-                                        key={p}
-                                        className={styles.menuRow}
-                                    >
-                                        <button
-                                            className={styles.menuItem}
-                                            onClick={() => create(p, myPresets[p])}
-                                        >
-                                            <span
-                                                className={styles.swatch}
-                                                style={{background: `linear-gradient(135deg, ${normalize(myPresets[p]).color}, ${normalize(myPresets[p]).endColor})`}}
-                                            />
-                                            {p}
-                                        </button>
-                                        <button
-                                            className={styles.iconButton}
-                                            title="Remove from my presets"
-                                            onClick={() => {
-                                                const next = Object.assign({}, myPresets);
-                                                delete next[p];
-                                                setMyPresets(next);
-                                            }}
-                                        >{'✕'}</button>
-                                    </div>
-                                ))}
-                            </div>
-                        ) : null}
-                    </div>
+            <div className={classNames(ui.dock, styles.list)}>
+                <div className={ui.dockHead}>
+                    <span className={ui.inspectTitle}>{'Particles'}</span>
+                    <Menu
+                        columns
+                        icon="plus"
+                        title="New particle type"
+                        items={addItems}
+                    />
                 </div>
-                {names.length ? names.map(n => {
-                    const s = normalize(types[n]);
-                    return (
-                        <button
+                <div className={ui.tree}>
+                    {names.map(n => (
+                        <div
                             key={n}
-                            className={`${styles.item} ${n === name ? styles.itemSelected : ''}`}
+                            className={classNames(ui.item, {[ui.itemSelected]: n === name})}
                             onClick={() => setSelected(n)}
+                            onDoubleClick={() => setNaming(n)}
                         >
-                            <span
+                            <i
                                 className={styles.swatch}
-                                style={{background: `linear-gradient(135deg, ${s.color}, ${s.endColor})`}}
+                                style={{background: swatchOf(types[n])}}
                             />
-                            <span className={styles.itemName}>{n}</span>
-                        </button>
-                    );
-                }) : (
-                    <div className={styles.empty}>
-                        {'No particle types yet. Click '}<b>{'+ New'}</b>{' and pick a preset to start.'}
-                    </div>
-                )}
-            </div>
-
-            <div className={styles.center}>
-                {settings ? (
-                    <React.Fragment>
-                        <div className={styles.centerBar}>
-                            <input
-                                key={name}
-                                className={styles.nameInput}
-                                defaultValue={name}
-                                title="Name used by the Particles blocks"
-                                onBlur={e => rename(e.target.value)}
-                                onKeyDown={e => {
-                                    if (e.key === 'Enter') e.target.blur();
-                                }}
-                            />
-                            <span className={styles.spacer} />
-                            {['dark', 'light', 'stage'].map(b => (
-                                <button
-                                    key={b}
-                                    className={`${styles.chip} ${bg === b ? styles.chipOn : ''}`}
-                                    onClick={() => setBg(b)}
-                                >{b}</button>
-                            ))}
+                            {naming === n ? (
+                                <input
+                                    autoFocus
+                                    className={ui.itemInput}
+                                    defaultValue={n}
+                                    onBlur={e => {
+                                        setNaming(null);
+                                        rename(n, e.target.value);
+                                    }}
+                                    onKeyDown={e => {
+                                        if (e.key === 'Enter') e.target.blur();
+                                        if (e.key === 'Escape') setNaming(null);
+                                    }}
+                                />
+                            ) : <span className={ui.itemName}>{n}</span>}
                         </div>
-                        <Preview
-                            bg={bg}
-                            settings={settings}
-                            vm={vm}
-                        />
-                        <div className={styles.codeHint}>
-                            <span>{'Use it in code: '}</span>
-                            <code className={styles.block}>{`start [${name}] particles on me`}</code>
-                            <code className={styles.block}>{`burst (30) [${name}] particles on me`}</code>
-                            <button
-                                className={styles.primary}
-                                onClick={() => showParticleBlocks(onActivateTab)}
-                            >{'Show Particles blocks'}</button>
-                        </div>
-                    </React.Fragment>
-                ) : (
-                    <div className={styles.emptyBig}>
-                        <div className={styles.emptyTitle}>{'Design particles for your game'}</div>
-                        <div className={styles.muted}>{'Pick a preset, tweak it with a live preview, then play it from code with the Particles blocks.'}</div>
-                        <div className={styles.presetGrid}>
-                            {Object.keys(PRESETS).map(p => (
-                                <button
-                                    key={p}
-                                    className={styles.presetCard}
-                                    onClick={() => create(p, PRESETS[p])}
-                                >
-                                    <span
-                                        className={styles.presetSwatch}
-                                        style={{background: `radial-gradient(circle, ${normalize(PRESETS[p]).color}, ${normalize(PRESETS[p]).endColor} 60%, transparent 70%)`}}
-                                    />
-                                    {p}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                )}
+                    ))}
+                </div>
             </div>
 
             {settings ? (
-                <div className={styles.props}>
-                    <div className={styles.propsHead}>
-                        <button
-                            className={`${styles.chip} ${advanced ? '' : styles.chipOn}`}
-                            onClick={() => setAdvanced(false)}
-                        >{'Simple'}</button>
-                        <button
-                            className={`${styles.chip} ${advanced ? styles.chipOn : ''}`}
-                            onClick={() => setAdvanced(true)}
-                        >{'Advanced'}</button>
-                    </div>
-                    <div className={styles.section}>
-                        <div className={styles.sectionTitle}>{'Color'}</div>
-                        <div className={styles.colors}>
-                            <label className={styles.colorField}>
-                                <input
-                                    type="color"
-                                    value={settings.color}
-                                    onChange={e => change('color', e.target.value)}
-                                />
-                                <span>{'Start'}</span>
-                            </label>
-                            <span className={styles.muted}>{'→'}</span>
-                            <label className={styles.colorField}>
-                                <input
-                                    type="color"
-                                    value={settings.endColor}
-                                    onChange={e => change('endColor', e.target.value)}
-                                />
-                                <span>{'End'}</span>
-                            </label>
-                        </div>
-                        <div className={styles.toggles}>
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    checked={settings.glow}
-                                    onChange={e => change('glow', e.target.checked)}
-                                />
-                                {' Glow'}
-                            </label>
-                            <select
-                                className={styles.select}
-                                value={settings.shape}
-                                onChange={e => change('shape', e.target.value)}
+                <Preview
+                    bg={bg}
+                    settings={settings}
+                    vm={vm}
+                    onBg={setBg}
+                />
+            ) : (
+                <div className={styles.emptyBig}>
+                    <div className={styles.presetGrid}>
+                        {presetItems.map(p => (
+                            <button
+                                key={p.label}
+                                className={ui.menuItem}
+                                onClick={() => p.onClick()}
                             >
-                                <option value="dot">{'Dots'}</option>
-                                <option value="streak">{'Streaks'}</option>
-                            </select>
-                        </div>
-                    </div>
-                    {SECTIONS.map(([title, fields]) => (
-                        <div
-                            key={title}
-                            className={styles.section}
-                        >
-                            <div className={styles.sectionTitle}>{title}</div>
-                            {fields.filter(f => advanced || f[5]).map(f => (
-                                <Field
-                                    key={f[0]}
-                                    field={f}
-                                    value={settings[f[0]]}
-                                    onChange={change}
+                                <i
+                                    className={styles.swatch}
+                                    style={{background: p.swatch}}
                                 />
-                            ))}
-                        </div>
-                    ))}
-                    <div className={styles.propsFoot}>
-                        <button
-                            className={styles.button}
-                            onClick={() => create(name, settings)}
-                        >{'Duplicate'}</button>
-                        <button
-                            className={styles.button}
-                            title="Keep this in your presets for other projects (on this device)"
-                            onClick={() => setMyPresets(Object.assign({}, myPresets, {[name]: clean(settings)}))}
-                        >{'Save to my presets'}</button>
-                        <button
-                            className={styles.danger}
-                            onClick={remove}
-                        >{'Delete'}</button>
+                                <span>{p.label}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {settings ? (
+                <div className={classNames(ui.dock, styles.props)}>
+                    <div className={ui.dockHead}>
+                        <span className={ui.inspectTitle}>{name}</span>
+                        <Menu
+                            icon="more"
+                            title="More"
+                            items={moreItems}
+                        />
+                    </div>
+                    <div className={ui.inspectBody}>
+                        <Section title="Look">
+                            <Row label="Color">
+                                {[['color', 'Color at the start'], ['endColor', 'Color at the end']].map(([k, title]) => (
+                                    <input
+                                        key={k}
+                                        className={ui.color}
+                                        title={title}
+                                        type="color"
+                                        value={settings[k]}
+                                        onChange={e => change(k, e.target.value)}
+                                    />
+                                ))}
+                            </Row>
+                            <Row label="Shape">
+                                <Select
+                                    value={settings.shape}
+                                    options={[['dot', 'Dots'], ['streak', 'Streaks']]}
+                                    onChange={v => change('shape', v)}
+                                />
+                            </Row>
+                            <Row label="Glow">
+                                <Toggle
+                                    value={!!settings.glow}
+                                    onChange={v => change('glow', v)}
+                                />
+                            </Row>
+                        </Section>
+                        {SECTIONS.map(([title, open, fields]) => (
+                            <Section
+                                key={title}
+                                title={title}
+                                defaultOpen={open}
+                            >
+                                {fields.map(f => (
+                                    <Field
+                                        key={f[0]}
+                                        field={f}
+                                        value={settings[f[0]]}
+                                        onChange={change}
+                                    />
+                                ))}
+                            </Section>
+                        ))}
                     </div>
                 </div>
             ) : null}

@@ -10,10 +10,12 @@
  */
 import {emptySprite} from '../../lib/empty-assets';
 import {HUD_DEFAULTS, editHud, resetHud} from './hud';
+import {script, scripts} from './code';
 
 const KEY = 'cozier3d';
 
 const SHAPES = ['box', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'torus', 'wedge'];
+const LOOKS = SHAPES.concat('sprite'); // 'sprite': a flat card showing the object's 2D costume (flat.js)
 const MATERIALS = ['soft', 'toon', 'shiny', 'metal', 'glow', 'glass'];
 const BODIES = ['none', 'solid', 'dynamic', 'character', 'zone'];
 const HITBOX_SHAPES = ['box', 'sphere', 'capsule', 'cylinder'];
@@ -92,6 +94,44 @@ const getWorld = () => world;
 const getSelected = () => selected;
 const getLog = () => logLines;
 
+/* ---------- Folders: groups of sprites in the list (nothing in the game depends on them) ---------- */
+
+let folders = []; // names, in order; a sprite is in `target.cozierFolder`
+const getFolders = () => folders;
+
+const putInFolder = (target, name) => {
+    if (name) target.cozierFolder = name;
+    else delete target.cozierFolder;
+    notify();
+};
+
+/** Make a folder. Returns the name it got. */
+const addFolder = base => {
+    let name = base;
+    for (let i = 2; folders.includes(name); i++) name = `${base} ${i}`;
+    folders = folders.concat(name);
+    notify();
+    return name;
+};
+
+const renameFolder = (runtime, from, to) => {
+    if (!to || folders.includes(to)) return;
+    folders = folders.map(f => (f === from ? to : f));
+    runtime.targets.forEach(t => {
+        if (t.cozierFolder === from) t.cozierFolder = to;
+    });
+    notify();
+};
+
+/** Remove a folder. What was in it stays. */
+const removeFolder = (runtime, name) => {
+    folders = folders.filter(f => f !== name);
+    runtime.targets.forEach(t => {
+        if (t.cozierFolder === name) delete t.cozierFolder;
+    });
+    notify();
+};
+
 const num = (v, d) => {
     const n = Number(v);
     return Number.isFinite(n) ? n : d;
@@ -119,7 +159,7 @@ const normalizeObject = raw => {
         });
         o.hitboxes = boxes;
     }
-    if (!SHAPES.includes(o.shape)) o.shape = 'box';
+    if (!LOOKS.includes(o.shape)) o.shape = 'box';
     if (!MATERIALS.includes(o.material)) o.material = 'soft';
     if (!BODIES.includes(o.body)) o.body = 'solid';
     ['x', 'y', 'z', 'yaw', 'pitch', 'roll', 'sx', 'sy', 'sz', 'bounce', 'friction', 'opacity']
@@ -229,6 +269,38 @@ const setShowHitboxes = on => {
 };
 const getShowHitboxes = () => showHitboxes;
 
+/** Objects are drawn in the world, so their costume doesn't show on the 2D stage as well. */
+const showIn2D = target => {
+    if (target.renderer && target.drawableID !== null) {
+        target.renderer.updateDrawableVisible(target.drawableID, target.visible);
+        if (vmRef) vmRef.runtime.requestRedraw();
+    }
+};
+const hideObjectsIn2D = (runtime, renderer) => {
+    const show = renderer.updateDrawableVisible;
+    renderer.updateDrawableVisible = function (id, visible) {
+        const target = visible && runtime.getTargetByDrawableId(id);
+        return show.call(this, id, !!visible && !(target && target.cozier3d));
+    };
+};
+
+const FLAT = {shape: 'sprite', face: 'up', body: 'none', sx: 100, sy: 100, sz: 100};
+
+/** Stand a 2D sprite in the world (2.5D). */
+const makeFlat = target => {
+    target.cozier3d = normalizeObject(Object.assign({}, FLAT));
+    showIn2D(target);
+    setSelected(target.id);
+    refreshPalette();
+    notify();
+};
+
+/** Whether sprites picked in the library next are for the 'screen' (HUD) or stand in the 'world'. */
+let librarySprites = 'screen';
+const setLibrarySprites = where => {
+    librarySprites = where;
+};
+
 const save = runtime => {
     const objects = {};
     objectTargets(runtime, false).forEach(t => {
@@ -238,7 +310,12 @@ const save = runtime => {
     runtime.targets.forEach(t => {
         if (t.isOriginal && !t.isStage && !t.cozier3d && t.cozierHud) hud[t.sprite.name] = t.cozierHud;
     });
-    runtime.extensionStorage[KEY] = {space, world, objects, hud};
+    const inFolder = {};
+    runtime.targets.forEach(t => {
+        if (t.isOriginal && t.cozierFolder) inFolder[t.sprite.name] = t.cozierFolder;
+    });
+    runtime.extensionStorage[KEY] = Object.assign({space, world, objects, hud},
+        folders.length ? {folders, inFolder} : null);
 };
 
 const load = runtime => {
@@ -246,6 +323,8 @@ const load = runtime => {
     space = data && data.space === '3d' ? '3d' : '2d';
     world = normalizeWorld(data && data.world);
     const objects = (data && data.objects) || {};
+    folders = data && Array.isArray(data.folders) ? data.folders.map(String) : [];
+    const inFolder = (data && data.inFolder) || {};
     runtime.targets.forEach(t => {
         if (t.isStage) return;
         const raw = objects[t.sprite.name];
@@ -255,9 +334,12 @@ const load = runtime => {
             delete t.cozier3d;
         }
         delete t.cozier3dRt;
+        if (folders.includes(inFolder[t.sprite.name])) t.cozierFolder = inFolder[t.sprite.name];
+        else delete t.cozierFolder;
         const look = data && data.hud && data.hud[t.sprite.name];
         if (look && HUD_DEFAULTS[look.kind]) t.cozierHud = Object.assign({}, HUD_DEFAULTS[look.kind], look);
         else delete t.cozierHud;
+        showIn2D(t);
     });
     selected = null;
     logLines = [];
@@ -303,6 +385,13 @@ const install = vm => {
     if (vmRef) return;
     vmRef = vm;
     const runtime = vm.runtime;
+
+    const attachRenderer = vm.attachRenderer;
+    vm.attachRenderer = function (renderer) {
+        hideObjectsIn2D(runtime, renderer);
+        return attachRenderer.call(this, renderer);
+    };
+    if (vm.renderer) hideObjectsIn2D(runtime, vm.renderer);
 
     const toJSON = vm.toJSON;
     vm.toJSON = function (optTargetId, ...rest) {
@@ -362,16 +451,20 @@ const install = vm => {
     runtime.on('targetWasCreated', (target, source) => {
         if (source && source.cozier3d && !target.cozier3d) {
             target.cozier3d = Object.assign({}, source.cozier3d);
+            showIn2D(target);
         }
         if (source && source.cozierHud) target.cozierHud = source.cozierHud;
+        if (source && source.cozierFolder) target.cozierFolder = source.cozierFolder;
     });
     const duplicateSprite = vm.duplicateSprite;
     vm.duplicateSprite = function (targetId) {
         const source = runtime.getTargetById(targetId);
         return duplicateSprite.call(this, targetId).then(result => {
             const copy = vm.editingTarget;
+            if (source && copy && copy !== source && source.cozierFolder) copy.cozierFolder = source.cozierFolder;
             if (source && source.cozier3d && copy && copy !== source && !copy.cozier3d) {
                 copy.cozier3d = Object.assign({}, source.cozier3d, {x: source.cozier3d.x + 120});
+                showIn2D(copy);
                 setSelected(copy.id);
                 notify();
             } else if (source && source.cozierHud && copy && copy !== source) {
@@ -387,11 +480,16 @@ const install = vm => {
         return addSprite.apply(this, args).then(result => {
             const target = vm.editingTarget;
             const stored = target && target.extensionStorage && target.extensionStorage[KEY];
+            const nextIsFlat = librarySprites === 'world';
+            librarySprites = 'screen';
             if (stored && stored.object) {
                 target.cozier3d = normalizeObject(stored.object);
                 delete target.extensionStorage[KEY];
+                showIn2D(target);
                 setSelected(target.id);
                 notify();
+            } else if (nextIsFlat && target && !target.cozier3d) {
+                makeFlat(target);
             } else if (stored && stored.hud && HUD_DEFAULTS[stored.hud.kind]) {
                 target.cozierHud = Object.assign({}, HUD_DEFAULTS[stored.hud.kind], stored.hud);
                 delete target.extensionStorage[KEY];
@@ -453,6 +551,7 @@ const addObject = (vm, name, data) => {
     return vm.addSprite(JSON.stringify(sprite)).then(() => {
         const target = vm.editingTarget;
         target.cozier3d = normalizeObject(data);
+        showIn2D(target);
         setSelected(target.id);
         refreshPalette();
         notify();
@@ -462,86 +561,6 @@ const addObject = (vm, name, data) => {
 
 
 /* ---------- Starter scripts and prefabs ---------- */
-
-let uidCounter = 0;
-const bid = () => `c3d${Date.now().toString(36)}${(uidCounter++).toString(36)}`;
-
-// Menu inputs of extension blocks are shadow blocks holding one field
-const MENUS = {
-    cozier3dCamera_follow: {MODE: 'cameraMode', OBJ: 'targets'},
-    cozier3d_moveWithKeys: {KEYS: 'keys'},
-    cozier3d_turn: {WAY: 'turns'},
-    cozier3dPhysics_whenTouch: {OBJ: 'touchables'}
-};
-
-/**
- * Build one script as VM block JSON.
- * Each step is [opcode, inputs, fields, wrapsNext]; numbers become number inputs, other values text inputs,
- * and fields listed in MENUS become menu shadows.
- * @param {Array} steps hat first, then commands
- * @param {number} x workspace x
- * @param {number} y workspace y
- * @return {Array} blocks
- */
-const script = (steps, x, y) => {
-    const blocks = [];
-    let prev = null;
-    let wrap = null;
-    steps.forEach(([opcode, inputs = {}, fields = {}, wraps = false], i) => {
-        const id = bid();
-        const block = {id,
-            opcode,
-            inputs: {},
-            fields: {},
-            next: null,
-            parent: prev ? prev.id : null,
-            shadow: false,
-            topLevel: i === 0};
-        if (i === 0) Object.assign(block, {x, y});
-        blocks.push(block);
-        const menus = MENUS[opcode] || {};
-        Object.keys(inputs).forEach(name => {
-            const sid = bid();
-            const isNum = typeof inputs[name] === 'number';
-            const field = isNum ? 'NUM' : 'TEXT';
-            blocks.push({id: sid,
-                opcode: isNum ? 'math_number' : 'text',
-                inputs: {},
-                fields: {[field]: {name: field, value: String(inputs[name])}},
-                next: null,
-                parent: id,
-                shadow: true,
-                topLevel: false});
-            block.inputs[name] = {name, block: sid, shadow: sid};
-        });
-        Object.keys(fields).forEach(name => {
-            if (menus[name]) {
-                const sid = bid();
-                const ext = opcode.split('_')[0];
-                blocks.push({id: sid,
-                    opcode: `${ext}_menu_${menus[name]}`,
-                    inputs: {},
-                    fields: {[menus[name]]: {name: menus[name], value: fields[name]}},
-                    next: null,
-                    parent: id,
-                    shadow: true,
-                    topLevel: false});
-                block.inputs[name] = {name, block: sid, shadow: sid};
-            } else {
-                block.fields[name] = {name, value: fields[name]};
-            }
-        });
-        if (wrap) {
-            wrap.inputs.SUBSTACK = {name: 'SUBSTACK', block: id, shadow: null};
-            wrap = null;
-        } else if (prev) {
-            prev.next = id;
-        }
-        if (wraps) wrap = block;
-        prev = block;
-    });
-    return blocks;
-};
 
 const PREFABS = {
     player: {
@@ -554,15 +573,19 @@ const PREFABS = {
             sy: 120,
             sz: 80,
             body: 'character'},
-        scripts: () => script([
-            ['event_whenflagclicked'],
-            ['cozier3dCamera_follow', {}, {MODE: 'follow', OBJ: '_myself_'}],
-            ['control_forever', {}, {}, true],
-            ['cozier3d_moveWithKeys', {SPEED: 10}, {KEYS: 'WASD + arrows'}]
-        ], 40, 40).concat(script([
-            ['event_whenkeypressed', {}, {KEY_OPTION: 'space'}],
-            ['cozier3dPhysics_jump', {POWER: 10}]
-        ], 40, 360))
+        scripts: () => scripts([
+            [40, 40, [
+                ['event_whenflagclicked'],
+                ['cozier3dCamera_follow', {'$MODE': 'follow', '@OBJ:targets': '_myself_'}],
+                ['control_forever', {}, [
+                    ['cozier3d_moveWithKeys', {$KEYS: 'WASD + arrows', SPEED: 10}]
+                ]]
+            ]],
+            [40, 360, [
+                ['event_whenkeypressed', {$KEY_OPTION: 'space'}],
+                ['cozier3dPhysics_jump', {POWER: 10}]
+            ]]
+        ])
     },
     coin: {
         name: 'Coin',
@@ -575,15 +598,19 @@ const PREFABS = {
             sz: 60,
             pitch: 90,
             body: 'zone'},
-        scripts: () => script([
-            ['event_whenflagclicked'],
-            ['looks_show'],
-            ['control_forever', {}, {}, true],
-            ['cozier3d_turn', {DEG: 4}, {WAY: 'right'}]
-        ], 40, 40).concat(script([
-            ['cozier3dPhysics_whenTouch', {}, {OBJ: 'Player'}],
-            ['looks_hide']
-        ], 40, 360))
+        scripts: () => scripts([
+            [40, 40, [
+                ['event_whenflagclicked'],
+                ['looks_show'],
+                ['control_forever', {}, [
+                    ['cozier3d_turn', {$WAY: 'right', DEG: 4}]
+                ]]
+            ]],
+            [40, 360, [
+                ['cozier3dPhysics_whenTouch', {'@OBJ:touchables': 'Player'}],
+                ['looks_hide']
+            ]]
+        ])
     },
     wall: {name: 'Wall', data: {shape: 'box', color: '#d8d2e6', y: 100, sx: 400, sy: 200, sz: 30}},
     platform: {name: 'Platform', data: {shape: 'box', color: '#a990ff', y: 150, sx: 300, sy: 30, sz: 300}},
@@ -738,6 +765,7 @@ const makeObject = (target, on) => {
         delete target.cozier3d;
         delete target.cozier3dRt;
     }
+    showIn2D(target);
     refreshPalette();
     notify();
 };
@@ -745,6 +773,7 @@ const makeObject = (target, on) => {
 export {
     KEY,
     SHAPES,
+    LOOKS,
     MATERIALS,
     BODIES,
     CAMERA_MODES,
@@ -774,6 +803,14 @@ export {
     is3DObject,
     objectTargets,
     findObject,
+    getFolders,
+    addFolder,
+    renameFolder,
+    removeFolder,
+    putInFolder,
+    makeFlat,
+    setLibrarySprites,
+    FLAT,
     addObject,
     addHudSprite,
     makeObject,

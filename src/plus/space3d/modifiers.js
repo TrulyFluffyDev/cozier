@@ -251,11 +251,11 @@ const EFFECTS = {mirror, array, thickness, bevel, deform, smooth};
 const KINDS = {
     mirror: {name: 'Mirror', make: {x: true, y: false, z: false, other: false}},
     array: {name: 'Array', make: {shape: 'line', count: 3, x: 110, y: 0, z: 0, axis: 'y', radius: 150}},
-    thickness: {name: 'Thickness', make: {amount: 10}},
-    boolean: {name: 'Cut / join', make: {op: 'cut', with: ''}},
+    thickness: {name: 'Solidify', make: {amount: 10}},
+    boolean: {name: 'Boolean', make: {op: 'cut', with: ''}},
     bevel: {name: 'Bevel', make: {width: 6, segments: 2, angle: 30}},
-    deform: {name: 'Bend / twist', make: {kind: 'bend', axis: 'y', amount: 45}},
-    smooth: {name: 'Smooth', make: {levels: 2, keep: false, angle: 50}}
+    deform: {name: 'Simple Deform', make: {kind: 'bend', axis: 'y', amount: 45}},
+    smooth: {name: 'Subdivision Surface', make: {levels: 2, keep: false, angle: 50}}
 };
 const ORDER = Object.keys(KINDS);
 
@@ -354,4 +354,4 @@ const mirrorAxes = part => {
     return found;
 };
 
-export {KINDS, addModifier, halve, helpersOf, makeModifier, meshWith, mirrorAxes};
+export {KINDS, addModifier, halve, helpersOf, makeModifier, meshWith, mirrorAxes, seenFrom};

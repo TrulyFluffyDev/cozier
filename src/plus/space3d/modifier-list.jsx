@@ -7,7 +7,7 @@ import React from 'react';
 
 import Icon from './icons.jsx';
 import Menu from './menu.jsx';
-import {NumberField, Row, Section, Select, Toggle} from './fields.jsx';
+import {NumberField, Row, Select, Toggle} from './fields.jsx';
 import {KINDS, addModifier, halve, makeModifier, meshWith} from './modifiers';
 import {toPoly} from './model';
 import styles from './engine.css';
@@ -102,7 +102,7 @@ const Fields = ({mod, others, onChange}) => {
     case 'boolean': return (
         <React.Fragment>
             <Row label="Do">
-                {select('op', [['cut', 'Cut away'], ['join', 'Join'], ['overlap', 'Keep overlap']])}
+                {select('op', [['cut', 'Difference'], ['join', 'Union'], ['overlap', 'Intersect']])}
             </Row>
             <Row label="With">
                 {select('with', [['', 'Pick a part']].concat(others.map(p => [p.id, p.name])))}
@@ -206,7 +206,7 @@ const ModifierList = ({part, model, onChange, onNote}) => {
     };
 
     return (
-        <Section title="Modifiers">
+        <React.Fragment>
             {mods.map((mod, i) => (
                 <div
                     key={mod.id}
@@ -249,7 +249,7 @@ const ModifierList = ({part, model, onChange, onNote}) => {
                     hint: HINTS[type],
                     onClick: () => add(type)}))}
             />
-        </Section>
+        </React.Fragment>
     );
 };
 

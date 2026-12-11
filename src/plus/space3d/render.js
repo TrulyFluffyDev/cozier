@@ -10,9 +10,15 @@ import {
 } from './state';
 import {frameTime} from './physics';
 import HitLines from './hit-lines';
-import {buildModel, disposeModel, hasModel} from './model';
+import {applyPose, buildModel, disposeModel, hasModel} from './model';
+import {applyTexture, textureKey} from './textures';
+import {buildFlat, faceCamera, flatKey, isFlat} from './flat';
+import {placeAt, poseOf as animPoseOf} from './animator';
+import {rotation} from './math';
+import {EYES} from './hits';
 
 const LAYER_EDITOR = 1;
+const LAYER_SELF = 2; // whoever the camera looks through
 
 const geometries = {};
 const geometry = shape => {
@@ -115,6 +121,7 @@ let meshLoads = 0; // bumps when an imported mesh finishes loading, so models re
 
 /** Build what an object looks like: a simple shape, or its model. */
 const buildLook = (t, o) => {
+    if (isFlat(o)) return buildFlat(t, o);
     if (hasModel(o)) {
         const group = buildModel(o.model, LIB, () => {
             meshLoads++;
@@ -125,16 +132,25 @@ const buildLook = (t, o) => {
         return group;
     }
     const mesh = new THREE.Mesh(geometry(o.shape), makeMaterial(o.material, o.color, o.opacity));
+    if (o.tex) applyTexture(mesh, o.tex, [o.sx / 100, o.sy / 100, o.sz / 100]);
     mesh.userData.target = t;
     return mesh;
 };
 
-const lookKey = o => (hasModel(o) ? `model:${o.model.rev}:${meshLoads}:${o.model.center}` :
-    `${o.shape}|${o.material}|${o.color}|${o.opacity}`);
+const lookKey = (t, o) => {
+    if (isFlat(o)) return flatKey(t, o);
+    if (hasModel(o)) return `model:${o.model.rev}:${meshLoads}:${o.model.center}`;
+    const plain = `${o.shape}|${o.material}|${o.color}|${o.opacity}`;
+    return o.tex ? `${plain}|${textureKey(o.tex)}|${o.sx}|${o.sy}|${o.sz}` : plain;
+};
 
 const disposeLook = obj => {
-    if (obj.isMesh) obj.material.dispose();
-    else disposeModel(obj);
+    if (!obj.isMesh) {
+        disposeModel(obj);
+        return;
+    }
+    obj.material.dispose();
+    if (obj.geometry.userData.own) obj.geometry.dispose();
 };
 
 /** Gradient sky as a small cube texture (used for the background and for reflections). */
@@ -262,7 +278,7 @@ class World {
             const o = t.cozier3d;
             seen.add(t);
             let entry = this.meshes.get(t);
-            const look = lookKey(o);
+            const look = lookKey(t, o);
             if (!entry) {
                 const mesh = buildLook(t, o);
                 this.scene.add(mesh);
@@ -284,8 +300,18 @@ class World {
                 entry.sig = '';
             }
             const m = entry.mesh;
+            // Animations change the parts every frame, without building anything again
+            const r = t.cozier3dRt;
+            const moving = r && (r.anim || r.over || r.bend || r.fade) && m.userData.parts;
+            if (moving || entry.posed) {
+                const extra = r && isPlaying() ? Math.min(frameTime(), (performance.now() - r.animAt) / 1000) : 0;
+                applyPose(m.userData.parts || [], o.model, moving ? animPoseOf(t, extra || 0) : null);
+                entry.posed = !!moving;
+                changed = true;
+            }
             const q = poseOf(t);
-            const sig = `${q.join()},${o.sx},${o.sy},${o.sz},${t.visible},${o.shadow}`;
+            const sig = `${q.join()},${o.sx},${o.sy},${o.sz},${t.visible},${o.shadow},${
+                o.face},${o.flip}`;
             if (sig === entry.sig) return;
             entry.sig = sig;
             changed = true;
@@ -315,6 +341,13 @@ class World {
             (!isPlaying() && t === getVm().editingTarget && (t.cozier3d.hitbox || t.cozier3d.hitboxes))));
         if (this.hitLines.show(outlined)) changed = true;
         return this.applyWorld() || changed;
+    }
+
+    /** Turn the 2D sprites to whoever is looking now. */
+    lookFrom (camera) {
+        this.meshes.forEach((entry, t) => {
+            if (entry.mesh.userData.flat) faceCamera(entry.mesh, t.cozier3d, camera);
+        });
     }
 
     meshList () {
@@ -441,9 +474,11 @@ class GameView {
         let mode = cam.mode;
         if (!o && mode !== 'free') mode = 'free';
         if (mode === 'eyes') {
-            desired.set(at[0], at[1] + (o.sy * 0.35), at[2]);
+            const r = rt(target);
+            desired.set(at[0], at[1] + (o.sy * EYES), at[2]);
             c.position.copy(desired);
-            c.rotation.set(rad(at[4]), -rad(at[3]), 0, 'YXZ');
+            c.up.set(0, 1, 0);
+            c.rotation.set(rad(at[4] + (r.lookUp || 0)), -rad(r.looking ? o.yaw : at[3]), 0, 'YXZ');
         } else if (mode === 'free') {
             // Placed by you or by blocks: exactly there
             c.position.set(cam.x, cam.y, cam.z);
@@ -531,10 +566,34 @@ class GameView {
         return !(stageCanvas && stageCanvas.closest('[class*="stage-wrapper_full-screen_"]'));
     }
 
+    /** Things held in front of the camera (a weapon, a torch) move with it exactly, not a frame later. */
+    holdThings () {
+        const c = this.camera;
+        const deg = THREE.MathUtils.radToDeg;
+        const turn = rotation(-deg(c.rotation.y), deg(c.rotation.x), -deg(c.rotation.z));
+        world.meshes.forEach((entry, t) => {
+            const on = t.cozier3dRt && t.cozier3dRt.onCam;
+            if (!on) return;
+            const o = t.cozier3d;
+            placeAt(o, {m: turn, t: [c.position.x, c.position.y, c.position.z]}, on);
+            entry.mesh.position.set(o.x, o.y, o.z);
+            entry.mesh.rotation.set(rad(o.pitch), -rad(o.yaw), -rad(o.roll), 'YXZ');
+            entry.sig = '';
+        });
+    }
+
     render (dt) {
         if (this.hidden() || !this.attach()) return;
         this.updateCamera(dt);
+        this.holdThings();
+        world.lookFrom(this.camera);
+        // Looking through someone's eyes: they don't see themselves, but their shadow stays
+        const cam = getWorld().camera;
+        const eyes = cam.mode === 'eyes' && findObject(this.vm.runtime, cam.target);
+        const self = eyes && world.meshes.get(eyes);
+        if (self) self.mesh.traverse(m => m.layers.set(LAYER_SELF));
         this.renderer.render(world.scene, this.camera);
+        if (self) self.mesh.traverse(m => m.layers.set(0));
         this.updateLabels();
     }
 

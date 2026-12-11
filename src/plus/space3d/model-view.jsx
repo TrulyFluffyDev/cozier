@@ -1,7 +1,7 @@
 /**
- * Model workspace for a 3D object. Build it from parts (shapes and imported models), then press Tab on a
- * part to edit its points, edges and faces: extrude, inset, bevel, loop cut, bridge, merge, fill...
- * Modifiers (modifier-list.jsx) are live effects on top. Imports and exports .glb/.gltf/.obj.
+ * Model workspace for a 3D object, laid out and controlled like Blender: Object Mode for whole parts, Edit Mode
+ * (Tab) for points, edges and faces, tools on the left, the outliner and properties on the right, and the last
+ * tool's numbers at the bottom left. Same keys and the same names wherever there's a match.
  * Why it works the way it does: docs/blender-notes.md.
  */
 import classNames from 'classnames';
@@ -10,54 +10,40 @@ import React, {useEffect, useRef, useState} from 'react';
 import {unstable_batchedUpdates as batch} from 'react-dom';
 
 import Icon from './icons.jsx';
-import Menu from './menu.jsx';
+import Menu, {MenuList} from './menu.jsx';
 import ModelEditor from './model-editor';
 import ModifierList from './modifier-list.jsx';
-import {NumberField, Row, Section, Select, Slider, Toggle} from './fields.jsx';
-import {copyPart, exportGlb, hasModel, importModelFile, makePart, modelFromObject, toPoly} from './model';
-import {helpersOf, meshWith} from './modifiers';
+import {AdjustPanel, ColorRow, MATERIAL_NAMES, Outliner, PlacePanel, SHAPE_NAMES, TexturePanel,
+    tileFor} from './model-panels.jsx';
+import {NumberField, Row, Section, Select, Slider} from './fields.jsx';
+import {ACCEPT, copyPart, exportModel, hasModel, importModelFile, makePart, modelFromObject, toPoly} from './model';
+import {addModifier, halve, helpersOf, makeModifier} from './modifiers';
+import {bakePart, combineParts, joinParts, mirrorPart, splitPart} from './model-ops';
+import {BODY_PARTS, CHARACTERS, makeBodyPart, makeCharacter} from './characters';
+import {makeTexture, readPicture} from './textures';
 import {bevelEdges} from './bevel';
 import * as poly from './poly';
+import * as tools from './poly-tools';
 import {apply, normalize, rotation, sub} from './math';
 import {MATERIALS, SHAPES, print, touch} from './state';
 import downloadBlob from '../../lib/download-blob';
 import styles from './engine.css';
 
-const SHAPE_NAMES = {box: 'Cube',
-    sphere: 'Sphere',
-    cylinder: 'Cylinder',
-    cone: 'Cone',
-    capsule: 'Capsule',
-    plane: 'Plane',
-    torus: 'Ring',
-    wedge: 'Ramp'};
-const MATERIAL_NAMES = {soft: 'Soft', toon: 'Toon', shiny: 'Shiny', metal: 'Metal', glow: 'Glow', glass: 'Glass'};
-
 const TOOLS = [
-    ['select', 'select', 'Select (Q)', 'q'],
+    ['select', 'select', 'Select Box (W)', 'w'],
     ['move', 'move', 'Move (G)', 'g'],
     ['rotate', 'rotate', 'Rotate (R)', 'r'],
     ['scale', 'scale', 'Scale (S)', 's']
 ];
-const MODES = [['vertex', 'Points', '1'], ['edge', 'Edges', '2'], ['face', 'Faces', '3']];
-const COUNT_NAMES = {vertex: 'point', edge: 'edge', face: 'face'};
-
+const MODES = [['vertex', 'Vertex', '1', 'dot'], ['edge', 'Edge', '2', 'edge'], ['face', 'Face', '3', 'face']];
 const PICTURE_NAMES = {front: 'Front picture', side: 'Side picture'};
-const VIEW_KEYS = {Numpad1: 'front', Numpad3: 'side', Numpad7: 'top', Numpad5: null};
-
-/** A picture small enough to keep in the project. */
-const readPicture = async file => {
-    const image = await createImageBitmap(file);
-    const k = Math.min(1, 1024 / Math.max(image.width, image.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.width * k));
-    canvas.height = Math.max(1, Math.round(image.height * k));
-    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-    return {src: canvas.toDataURL('image/webp', 0.85), ratio: canvas.width / canvas.height};
-};
+const VIEW_KEYS = {Numpad1: ['front', 'back'], Numpad3: ['right', 'left'], Numpad7: ['top', 'bottom']};
+const PROPERTY_TABS = [['item', 'Item'], ['modifiers', 'Modifiers'], ['material', 'Material']];
+const ROUND_SHAPES = ['sphere', 'cylinder', 'cone', 'capsule', 'torus'];
 
 const HISTORY = 60;
 const round = v => Math.round(v * 100) / 100;
+const isPicture = file => /^image\//.test(file.type);
 
 const ModelView = ({target}) => {
     const hostRef = useRef(null);
@@ -69,39 +55,53 @@ const ModelView = ({target}) => {
     const redoRef = useRef([]);
     const overRef = useRef(false);
     const derivedRef = useRef(null);
+    const mouseRef = useRef({x: 0, y: 0});
     const api = useRef({});
-    const [selected, setSelected] = useState(null);
+    const [sel, setSelState] = useState([]); // ids of picked parts, the active one last
     const [edit, setEditState] = useState(null); // {id, mode, picked} while editing a mesh
     const [tool, setTool] = useState('move');
     const [snap, setSnap] = useState(false);
     const [xray, setXray] = useState(false);
+    const [wire, setWire] = useState(false);
     const [soft, setSoft] = useState(false);
+    const [tab, setTab] = useState('item');
+    const [popup, setPopup] = useState(null); // a menu at the mouse: {x, y, kind}
+    const [adjust, setAdjust] = useState(null); // {op, values, rev}: the last tool, still changeable
     const [, setRev] = useState(0);
     const [note, setNote] = useState('');
     const o = target.cozier3d;
     // A plain shape shows as a one-part model (kept stable so it can be picked) until you change it
-    const plainKey = [target.id, o.shape, o.color, o.material].join('|');
+    const plainKey = [target.id, o.shape, o.color, o.material, o.tex ? JSON.stringify(o.tex).length : 0].join('|');
     if (!hasModel(o) && (!derivedRef.current || derivedRef.current.key !== plainKey)) {
         derivedRef.current = {key: plainKey, model: modelFromObject(o)};
     }
     const model = hasModel(o) ? o.model : derivedRef.current.model;
-    const part = model.parts.find(p => p.id === selected) || null;
+    const part = model.parts.find(p => p.id === sel[sel.length - 1]) || null;
+    const picks = sel.map(id => model.parts.find(p => p.id === id)).filter(Boolean);
     const mesh = edit && part && part.kind === 'poly' ? part.mesh : null;
 
     const redraw = () => {
         setRev(r => r + 1);
         touch();
     };
-    const now = () => ({model: hasModel(o) ? JSON.stringify(o.model) : null, at: [o.x, o.y, o.z]});
+    const now = () => ({model: hasModel(o) ? JSON.stringify(o.model) : null, tex: o.tex, at: [o.x, o.y, o.z]});
 
     /** Change what is being edited (and tell the viewport). */
     const setEdit = next => {
         setEditState(next);
         if (editorRef.current) editorRef.current.setEdit(next);
     };
+    const pick = ids => {
+        if (edit && edit.id !== ids[ids.length - 1]) setEdit(null);
+        setSelState(ids);
+        if (editorRef.current) editorRef.current.select(ids);
+    };
 
-    /** Save a new model on the object: re-center it, bump the revision, redraw everywhere. */
-    const commit = (next, {remember = true} = {}) => {
+    /**
+     * Save a new model on the object: re-center it, bump the revision, redraw everywhere.
+     * `remember: false` changes the last step instead of making a new one; `ids` picks these parts.
+     */
+    const commit = (next, {remember = true, ids = sel} = {}) => {
         if (remember) {
             undoRef.current.push(now());
             redoRef.current = [];
@@ -109,10 +109,21 @@ const ModelView = ({target}) => {
         }
         const before = hasModel(o) ? o.model.center || [0, 0, 0] : [0, 0, 0];
         const draft = Object.assign({}, next, {rev: (model.rev || 0) + 1});
+        // The place a part turns around (for animations) goes where the part goes
+        const was = new Map(model.parts.map(p => [p.id, p]));
+        draft.parts = next.parts.map(p => {
+            const old = was.get(p.id);
+            if (!old || !p.joint || p.joint !== old.joint) return p;
+            const by = [p.x - old.x, p.y - old.y, p.z - old.z];
+            if (!by.some(Boolean)) return p;
+            return Object.assign({}, p, {joint: Object.assign({}, p.joint,
+                {x: p.joint.x + by[0], y: p.joint.y + by[1], z: p.joint.z + by[2]})});
+        });
         o.model = draft;
+        delete o.tex; // it's on the part now
         const editor = editorRef.current;
         if (editor) {
-            editor.setModel(draft, selected);
+            editor.setModel(draft, ids);
             const b = editor.bounds();
             draft.size = b.size;
             draft.center = b.center;
@@ -124,38 +135,76 @@ const ModelView = ({target}) => {
             o.y = round(o.y + d[1]);
             o.z = round(o.z + d[2]);
         }
-        redraw();
+        batch(() => {
+            setSelState(ids);
+            redraw();
+        });
     };
+    const withParts = (parts, opts) => commit(Object.assign({}, model, {parts}), opts);
 
-    const updatePart = (id, patch, opts) => {
-        commit(Object.assign({}, model, {parts: model.parts.map(p => (p.id === id ? Object.assign({}, p, patch) : p))}),
-            opts);
+    /** Change some parts: `{id: patch}` (a patch with an id is a whole new part). */
+    const patchParts = (patches, opts) => withParts(model.parts.map(p => {
+        const patch = patches[p.id];
+        if (!patch) return p;
+        return patch.id ? patch : Object.assign({}, p, patch);
+    }), opts);
+    /** The same change for everything that's picked. */
+    const eachPicked = fn => {
+        const patches = {};
+        try {
+            picks.forEach(p => {
+                patches[p.id] = fn(p);
+            });
+            patchParts(patches);
+        } catch (e) {
+            setNote(e.message);
+        }
     };
 
     /** Save an edited mesh and what is picked on it. */
-    const commitMesh = (next, picked, mode) => {
+    const commitMesh = (next, picked, mode, opts) => {
         const e = Object.assign({}, api.current.edit, {picked: picked || new Set()}, mode ? {mode} : null);
         if (editorRef.current) editorRef.current.edit = e;
         // In one go: the new selection only makes sense on the new mesh
         batch(() => {
             setEditState(e);
-            api.current.updatePart(e.id, {mesh: next});
+            api.current.patchParts({[e.id]: {mesh: next}}, opts);
         });
     };
 
-    api.current = {updatePart, commitMesh, model, edit, setEdit};
+    api.current = {commit, commitMesh, edit, model, patchParts, pick, sel, setEdit};
+
+    /**
+     * Do something with numbers you can still change afterwards.
+     * @param {object} op `{name, fields: [[key, label, min, max, step]], run(values, opts)}`
+     * @param {object} values the numbers
+     * @param {boolean} again change the last step instead of adding one
+     */
+    const perform = (op, values, again = false) => {
+        try {
+            if (op.run(values, {remember: !again}) === false) return;
+            setAdjust(op.fields.length ? {op, values, rev: o.model && o.model.rev} : null);
+        } catch (e) {
+            setNote(e.message);
+        }
+    };
 
     // Viewport
     useEffect(() => {
+        const withPicked = (found, adding) => {
+            const e = api.current.edit;
+            api.current.setEdit(Object.assign({}, e, {picked: new Set(adding ? [...e.picked, ...found] : found)}));
+        };
         const editor = new ModelEditor(hostRef.current, {
-            onSelect: id => setSelected(id),
-            onChange: (id, patch, final) => {
-                // While dragging: only the picture moves; on release: save it
-                if (final && api.current.model.parts.some(p => p.id === id)) api.current.updatePart(id, patch);
+            onSelect: (id, adding) => {
+                const {sel: before, pick: choose} = api.current;
+                const rest = before.filter(x => x !== id);
+                if (!adding) choose(id ? [id] : []);
+                else if (id) choose(before[before.length - 1] === id ? rest : rest.concat(id));
             },
+            onChange: patches => api.current.patchParts(patches),
             onPick: (key, adding) => {
                 const e = api.current.edit;
-                if (!e) return;
                 const picked = adding ? new Set(e.picked) : new Set();
                 if (key !== null) {
                     if (adding && picked.has(key)) picked.delete(key);
@@ -165,56 +214,43 @@ const ModelView = ({target}) => {
             },
             onLoop: (key, adding) => {
                 const {edit: e, model: m} = api.current;
-                const p = e && m.parts.find(x => x.id === e.id);
-                if (!p) return;
+                const p = m.parts.find(x => x.id === e.id);
                 let found;
                 if (e.mode === 'face') found = poly.strip(p.mesh, key).faces;
                 else found = poly.loopOf(p.mesh, key);
                 if (e.mode === 'vertex') found = poly.pointsOf(p.mesh, 'edge', found);
-                api.current.setEdit(Object.assign({}, e, {picked: new Set(adding ? [...e.picked, ...found] : found)}));
+                withPicked(found, adding);
             },
             onBox: (found, adding) => {
-                const e = api.current.edit;
-                if (!e) return;
-                api.current.setEdit(Object.assign({}, e, {picked: new Set(adding ? [...e.picked, ...found] : found)}));
+                if (api.current.edit) withPicked(found, adding);
+                else api.current.pick(adding ? Array.from(new Set(api.current.sel.concat(found))) : found);
             },
-            onMesh: next => api.current.commitMesh(next, api.current.edit.picked)
+            onMesh: next => api.current.commitMesh(next, api.current.edit.picked),
+            onMenu: (x, y, id) => api.current.openMenu(x, y, id)
         });
         editorRef.current = editor;
-        editor.setModel(model, selected);
+        const first = model.parts.length === 1 ? [model.parts[0].id] : [];
+        editor.setModel(model, first);
         editor.setTool(tool);
         editor.frame();
-        if (model.parts.length === 1) setSelected(model.parts[0].id);
+        setSelState(first);
         return () => {
             editor.dispose();
             editorRef.current = null;
         };
     }, [target.id]);
 
-    useEffect(() => {
-        if (editorRef.current) editorRef.current.select(selected);
-        if (edit && edit.id !== selected) setEdit(null);
-    }, [selected]);
-
-    useEffect(() => {
-        if (editorRef.current) editorRef.current.setTool(tool);
-    }, [tool]);
-
-    useEffect(() => {
-        if (editorRef.current) editorRef.current.setSnap(snap);
-    }, [snap]);
-
-    useEffect(() => {
-        if (editorRef.current) editorRef.current.setXray(xray);
-    }, [xray]);
-
-    useEffect(() => {
-        if (editorRef.current) editorRef.current.soft = soft;
+    const tell = (fn, deps) => useEffect(() => {
+        if (editorRef.current) fn(editorRef.current);
+    }, deps);
+    tell(e => e.setTool(tool), [tool]);
+    tell(e => e.setSnap(snap), [snap]);
+    tell(e => e.setXray(xray), [xray]);
+    tell(e => e.setWire(wire), [wire]);
+    tell(e => {
+        e.soft = soft;
     }, [soft]);
-
-    useEffect(() => {
-        if (editorRef.current) editorRef.current.setPictures(o.refs);
-    }, [target.id, o.refs]);
+    tell(e => e.setPictures(o.refs), [target.id, o.refs]);
 
     useEffect(() => {
         if (!note) return;
@@ -222,54 +258,119 @@ const ModelView = ({target}) => {
         return () => clearTimeout(id);
     }, [note]);
 
-    /* ---------- Parts ---------- */
+    /* ---------- Object Mode: whole parts ---------- */
+
+    const addParts = parts => {
+        setEdit(null);
+        withParts(model.parts.concat(parts), {ids: [parts[parts.length - 1].id]});
+    };
 
     const addShape = shape => {
-        const p = makePart(shape, {x: 0, y: 0, z: 0, color: part && part.color ? part.color : o.color});
+        const p = makePart(shape, {name: SHAPE_NAMES[shape], color: (part && part.color) || o.color});
         if (part) p.y = part.y + (part.sy / 2) + 50;
+        const isRound = ROUND_SHAPES.includes(shape);
+        const before = model.parts;
         setEdit(null);
-        commit(Object.assign({}, model, {parts: model.parts.concat(p)}));
-        setSelected(p.id);
+        perform({name: `Add ${SHAPE_NAMES[shape]}`,
+            fields: [['size', 'Size', 10, 400, 5]].concat(isRound ? [['sides', 'Sides', 3, 32, 1]] : []),
+            run: (v, opts) => {
+                let made = Object.assign({}, p, {sx: v.size, sy: v.size, sz: v.size});
+                // Fewer (or more) sides than usual need a mesh of their own
+                if (isRound && v.sides !== 16) {
+                    made = Object.assign(toPoly(made), {mesh: poly.primitive(shape, v.sides), smooth: v.sides > 16});
+                }
+                api.current.commit(Object.assign({}, api.current.model, {parts: before.concat(made)}),
+                    Object.assign({ids: [p.id]}, opts));
+            }}, {size: 100, sides: 16});
     };
-
-    const addCopy = patch => {
-        if (!part) return;
-        const p = copyPart(part, patch);
-        commit(Object.assign({}, model, {parts: model.parts.concat(p)}));
-        setSelected(p.id);
+    const addCharacter = kind => {
+        const made = makeCharacter(kind);
+        // The cube every object starts with makes room
+        if (!hasModel(o) || !model.parts.length) commit(made, {ids: []});
+        else withParts(model.parts.concat(made.parts), {ids: []});
+        setTimeout(() => editorRef.current && editorRef.current.frame(), 0);
     };
-    const duplicate = () => addCopy({name: `${part.name} copy`, x: part.x + 25});
-    const mirror = () => {
-        const patch = {name: `${part.name} mirror`, x: -part.x, yaw: -part.yaw, roll: -part.roll};
-        if (part.kind === 'poly') {
-            const mesh3d = meshWith(part, model);
-            const v = mesh3d.v.map((n, i) => (i % 3 === 0 ? -n : n));
-            patch.mesh = poly.flip(poly.withColors({v, f: mesh3d.f}, mesh3d));
-            patch.mods = [];
+    const duplicate = () => {
+        if (edit) {
+            if (edit.mode !== 'face' || !edit.picked.size) {
+                setNote('Pick faces to duplicate.');
+                return;
+            }
+            const r = tools.duplicateFaces(mesh, edit.picked);
+            commitMesh(r.mesh, r.faces);
+        } else {
+            if (!picks.length) return;
+            const copies = picks.map(p => copyPart(p, {name: `${p.name} copy`}));
+            withParts(model.parts.concat(copies), {ids: copies.map(p => p.id)});
         }
-        addCopy(patch);
+        editorRef.current.startGrab('move');
     };
-
-    const remove = () => {
-        if (!part) return;
-        commit(Object.assign({}, model, {parts: model.parts.filter(p => p.id !== part.id)}));
-        setSelected(null);
+    const symmetrize = () => {
+        const made = picks.map(p => mirrorPart(p, model));
+        const names = new Set(made.map(p => p.name));
+        // Mirroring "Left arm" again replaces the "Right arm" it made before
+        withParts(model.parts.filter(p => !names.has(p.name) || sel.includes(p.id)).concat(made),
+            {ids: made.map(p => p.id)});
     };
+    const removeParts = () => {
+        if (picks.length) withParts(model.parts.filter(p => !sel.includes(p.id)), {ids: []});
+    };
+    const mergeParts = make => {
+        if (picks.length < 2) {
+            setNote('Pick two or more parts (Shift+click). The last one is the one that stays.');
+            return;
+        }
+        try {
+            const made = make(part, picks.slice(0, -1), model);
+            withParts(model.parts.filter(p => !sel.includes(p.id) || p.id === part.id)
+                .map(p => (p.id === part.id ? made : p)), {ids: [part.id]});
+        } catch (e) {
+            setNote(e.message);
+        }
+    };
+    const boolean = op => mergeParts((a, others, m) => combineParts(a, others, m, op));
+    const bake = () => eachPicked(bakePart);
+    const shade = smooth => eachPicked(p => Object.assign({}, toPoly(p), {smooth}));
+    const decimate = () => {
+        try {
+            const p = toPoly(part);
+            perform({name: 'Decimate',
+                fields: [['keep', 'Keep %', 5, 100, 5]],
+                run: (v, opts) => api.current.patchParts({[p.id]: Object.assign({}, p,
+                    {mesh: v.keep >= 100 ? p.mesh : tools.decimate(p.mesh, v.keep / 100)})}, opts)}, {keep: 50});
+        } catch (e) {
+            setNote(e.message);
+        }
+    };
+    const setHidden = (test, hidden) => {
+        const patches = {};
+        model.parts.forEach(p => {
+            if (test(p)) patches[p.id] = {hidden};
+        });
+        if (Object.keys(patches).length) patchParts(patches);
+    };
+    const hide = others => setHidden(p => sel.includes(p.id) !== others, true);
+    const showAll = () => setHidden(p => p.hidden, false);
 
     const restore = entry => batch(() => {
         const rev = (model.rev || 0) + 1;
         [o.x, o.y, o.z] = entry.at;
         if (entry.model) o.model = Object.assign(JSON.parse(entry.model), {rev});
         else delete o.model;
+        if (entry.tex) o.tex = entry.tex;
+        else delete o.tex;
         const shown = hasModel(o) ? o.model : modelFromObject(o);
         if (!hasModel(o)) derivedRef.current = {key: plainKey, model: shown};
+        const ids = sel.filter(id => shown.parts.some(p => p.id === id));
         if (edit) {
             const p = shown.parts.find(x => x.id === edit.id);
             const next = p && p.kind === 'poly' ? Object.assign({}, edit, {picked: new Set()}) : null;
             setEditState(next);
             if (editorRef.current) editorRef.current.edit = next;
         }
-        if (editorRef.current) editorRef.current.setModel(shown, selected);
+        setSelState(ids);
+        setAdjust(null);
+        if (editorRef.current) editorRef.current.setModel(shown, ids);
         redraw();
     });
     const undo = () => {
@@ -288,71 +389,89 @@ const ModelView = ({target}) => {
     const backToShape = () => {
         undoRef.current.push(now());
         delete o.model;
-        derivedRef.current = null;
+        derivedRef.current = {key: plainKey, model: modelFromObject(o)};
         setEdit(null);
-        setSelected(null);
-        if (editorRef.current) editorRef.current.setModel(modelFromObject(o), null);
+        setSelState([]);
+        editorRef.current.setModel(derivedRef.current.model, []);
         redraw();
     };
 
-    /* ---------- Editing points, edges and faces ---------- */
+    /* ---------- Edit Mode: points, edges and faces ---------- */
 
-    const toggleEdit = () => {
-        if (edit) {
+    const toggleEdit = id => {
+        if (edit && (typeof id !== 'string' || id === edit.id)) {
             setEdit(null);
             return;
         }
-        const p = part || (model.parts.length === 1 ? model.parts[0] : null);
+        const p = (typeof id === 'string' && model.parts.find(x => x.id === id)) || part ||
+            (model.parts.length === 1 ? model.parts[0] : null);
         if (!p) {
             setNote('Pick a part first.');
             return;
         }
         try {
-            const next = {id: p.id, mode: 'face', picked: new Set()};
-            if (p.kind !== 'poly') {
-                const made = toPoly(p);
-                commit(Object.assign({}, model, {parts: model.parts.map(x => (x.id === p.id ? made : x))}));
-            }
-            setSelected(p.id);
+            const next = {id: p.id, mode: edit ? edit.mode : 'face', picked: new Set()};
+            if (p.kind === 'poly') pick([p.id]);
+            else patchParts({[p.id]: toPoly(p)}, {ids: [p.id]});
             setEdit(next);
         } catch (e) {
             setNote(e.message);
         }
     };
 
-    const setMode = mode => {
-        if (!edit || !mesh) return;
-        setEdit(Object.assign({}, edit, {
-            mode,
-            picked: poly.convertSelection(mesh, poly.pointsOf(mesh, edit.mode, edit.picked), mode)
-        }));
-    };
-
-    const pickAll = () => {
-        const all = {vertex: () => new Set(Array.from({length: poly.count(mesh)}, (_, i) => i)),
-            edge: () => new Set(poly.edgesOf(mesh)),
-            face: () => new Set(mesh.f.map((f, k) => k))}[edit.mode]();
-        setEdit(Object.assign({}, edit, {picked: edit.picked.size === all.size ? new Set() : all}));
+    const pointsNow = () => poly.pointsOf(mesh, edit.mode, edit.picked);
+    const setPickedIn = picked => setEdit(Object.assign({}, edit, {picked}));
+    const setMode = mode => setEdit(Object.assign({}, edit, {mode, picked: poly.convertSelection(mesh, pointsNow(), mode)}));
+    const everything = () => ({vertex: () => new Set(Array.from({length: poly.count(mesh)}, (_, i) => i)),
+        edge: () => new Set(poly.edgesOf(mesh)),
+        face: () => new Set(mesh.f.map((f, k) => k))}[edit.mode]());
+    const fromPoints = points => setPickedIn(poly.convertSelection(mesh, points, edit.mode));
+    const shown = model.parts.filter(p => !p.hidden).map(p => p.id);
+    const selecting = mesh ? {
+        all: () => setPickedIn(everything()),
+        none: () => setPickedIn(new Set()),
+        invert: () => setPickedIn(new Set(Array.from(everything()).filter(k => !edit.picked.has(k)))),
+        linked: () => fromPoints(tools.reach(mesh, pointsNow())),
+        more: () => fromPoints(tools.reach(mesh, pointsNow(), 1)),
+        less: () => setPickedIn(tools.shrink(mesh, edit.mode, edit.picked))
+    } : {
+        all: () => pick(shown),
+        none: () => pick([]),
+        invert: () => pick(shown.filter(id => !sel.includes(id)))
     };
 
     /** Put the view back after a cancelled tool. */
     const back = before => {
         setEditState(before);
         editorRef.current.edit = before;
-        editorRef.current.setModel(model, selected);
+        editorRef.current.setModel(model);
     };
 
-    /** A tool with an amount: follows the mouse when started by key, or takes one standard step. */
-    const withAmount = (live, step, action) => {
+    /** An Edit Mode tool: `make(values)` gives `{mesh, picked}` (or null when it can't be done). */
+    const meshOp = (name, fields, make, {mode, fail} = {}) => ({name,
+        fields,
+        make,
+        run: (values, opts) => {
+            const r = make(values);
+            if (!r || !r.mesh.f.length) {
+                setNote(fail || 'That can\'t be done here.');
+                return false;
+            }
+            commitMesh(r.mesh, r.picked, mode, opts);
+            return true;
+        }});
+
+    /** Run a tool: one step right away (its numbers show below), or with the mouse when started by key. */
+    const start = (op, values, live) => {
         if (!live) {
-            const r = action.apply(step, action.max ? 2 : 1);
-            commitMesh(r.mesh, r.picked);
+            perform(op, values);
             return;
         }
         const before = edit;
-        editorRef.current.startLive(Object.assign({
-            done: result => (result ? commitMesh(result.mesh, result.picked) : back(before))
-        }, action));
+        const times = live.part || 1;
+        editorRef.current.startLive(Object.assign({name: op.name,
+            apply: (amount, steps) => op.make({amount: amount * times, steps}),
+            done: r => (r ? perform(op, {amount: round(r.amount * times), steps: r.steps}) : back(before))}, live));
     };
 
     const extrude = live => {
@@ -360,13 +479,12 @@ const ModelView = ({target}) => {
             setNote('Pick faces or edges to extrude.');
             return;
         }
+        const fields = [['amount', 'Distance', -200, 200, 1]];
         if (edit.mode === 'face') {
-            withAmount(live, 25, {name: 'Extrude',
-                along: poly.extrudeFaces(mesh, edit.picked, 0).normal,
-                apply: d => {
-                    const r = poly.extrudeFaces(mesh, edit.picked, d);
-                    return {mesh: r.mesh, picked: r.faces};
-                }});
+            start(meshOp('Extrude', fields, v => {
+                const r = poly.extrudeFaces(mesh, edit.picked, v.amount);
+                return {mesh: r.mesh, picked: r.faces};
+            }), {amount: 25}, live && {along: poly.extrudeFaces(mesh, edit.picked, 0).normal});
             return;
         }
         // Edges go outward: away from the middle of the faces they belong to
@@ -376,12 +494,10 @@ const ModelView = ({target}) => {
             const faces = mesh.f.filter(f => f.includes(a) && f.includes(b));
             return faces.length ? sub(mid, poly.average(faces.map(f => poly.centerOf(mesh, f)))) : [0, 1, 0];
         })));
-        withAmount(live, 25, {name: 'Extrude',
-            along: out,
-            apply: d => {
-                const r = poly.extrudeEdges(mesh, edit.picked, out.map(v => v * d));
-                return {mesh: r.mesh, picked: r.edges};
-            }});
+        start(meshOp('Extrude', fields, v => {
+            const r = poly.extrudeEdges(mesh, edit.picked, out.map(n => n * v.amount));
+            return {mesh: r.mesh, picked: r.edges};
+        }), {amount: 25}, live && {along: out});
     };
 
     const inset = live => {
@@ -389,101 +505,112 @@ const ModelView = ({target}) => {
             setNote('Pick faces to inset.');
             return;
         }
-        withAmount(live, 0.25, {name: 'Inset',
-            part: 100,
-            apply: d => {
-                const r = poly.insetFaces(mesh, edit.picked, d);
-                return {mesh: r.mesh, picked: r.faces};
-            }});
+        start(meshOp('Inset', [['amount', 'Amount %', 1, 99, 1]], v => {
+            const r = poly.insetFaces(mesh, edit.picked, v.amount / 100);
+            return {mesh: r.mesh, picked: r.faces};
+        }), {amount: 25}, live && {part: 100});
     };
 
     const bevel = live => {
-        const edges = edit.mode === 'edge' ? edit.picked :
-            poly.convertSelection(mesh, poly.pointsOf(mesh, edit.mode, edit.picked), 'edge');
+        const edges = edit.mode === 'edge' ? edit.picked : poly.convertSelection(mesh, pointsNow(), 'edge');
         if (!edges.size) {
             setNote('Pick edges to bevel.');
             return;
         }
-        if (edit.mode !== 'edge') setEdit(Object.assign({}, edit, {mode: 'edge', picked: edges}));
-        const bevelBy = (d, steps) => {
-            const r = bevelEdges(mesh, edges, d, steps);
+        if (live && edit.mode !== 'edge') setEdit(Object.assign({}, edit, {mode: 'edge', picked: edges}));
+        start(meshOp('Bevel', [['amount', 'Width', 0, 50, 0.5], ['steps', 'Segments', 1, 6, 1]], v => {
+            const r = bevelEdges(mesh, edges, v.amount, v.steps);
             return {mesh: r.mesh, picked: r.edges};
-        };
-        if (live) {
-            withAmount(true, 0, {name: 'Bevel', max: 6, hint: 'rounder', apply: bevelBy});
-            return;
-        }
-        const r = bevelBy(8, 1);
-        commitMesh(r.mesh, r.picked, 'edge');
+        }, {mode: 'edge'}), {amount: 8, steps: 1}, live && {max: 6, hint: 'segments'});
     };
 
     const loopCut = () => {
         const before = edit;
-        editorRef.current.startPointing({name: 'Loop cut',
+        const opFor = key => meshOp('Loop Cut', [['steps', 'Cuts', 1, 20, 1], ['at', 'Slide', 0.02, 0.98, 0.01]], v => {
+            const r = poly.loopCut(mesh, key, v.at, v.steps);
+            return r && r.edges.size ? {mesh: r.mesh, picked: r.edges} : null;
+        }, {mode: 'edge'});
+        editorRef.current.startPointing({name: 'Loop Cut',
             max: 20,
             hint: 'more cuts',
-            apply: (key, at, cuts) => {
-                const r = poly.loopCut(mesh, key, at, cuts);
-                return r && r.edges.size ? {mesh: r.mesh, picked: r.edges} : null;
-            },
-            done: result => (result ? commitMesh(result.mesh, result.picked, 'edge') : back(before))});
+            apply: (key, at, steps) => opFor(key).make({at, steps}),
+            done: r => (r ? perform(opFor(r.key), {at: round(r.at), steps: r.steps}) : back(before))});
     };
 
-    const bridge = () => {
-        const r = poly.bridge(mesh, edit.mode, edit.picked);
-        if (r) commitMesh(r.mesh, r.faces, 'face');
-        else setNote('Pick two faces (or the rims of two holes) to connect.');
-    };
-
-    const subdivide = () => {
-        const r = poly.subdivide(mesh, edit.mode === 'face' ? edit.picked :
-            poly.convertSelection(mesh, poly.pointsOf(mesh, edit.mode, edit.picked), 'face'));
-        if (r.mesh.f.length > 8000) setNote('That would be too much detail.');
-        else commitMesh(r.mesh, r.faces, 'face');
-    };
-
-    const merge = () => {
-        const r = poly.mergePoints(mesh, poly.pointsOf(mesh, edit.mode, edit.picked));
-        if (r) commitMesh(r.mesh, r.points, 'vertex');
-        else setNote('Pick at least two points to merge.');
-    };
-
-    const fill = () => {
-        const r = poly.fill(mesh, poly.pointsOf(mesh, edit.mode, edit.picked));
-        if (r) commitMesh(r.mesh, r.faces, 'face');
-        else setNote('Pick three or more points around a hole.');
-    };
-
-    const smoothPoints = () => commitMesh(poly.smooth(mesh, poly.pointsOf(mesh, edit.mode, edit.picked)), edit.picked);
-    const flip = () => commitMesh(poly.flip(mesh, edit.mode === 'face' ? edit.picked : null), edit.picked);
-    const weld = () => {
-        const next = poly.weld(mesh, 0.5);
-        setNote(`Joined ${poly.count(mesh) - poly.count(next)} points.`);
-        commitMesh(next, new Set());
-    };
-    const removePicked = () => {
-        if (!edit.picked.size) return;
-        const next = poly.remove(mesh, edit.mode, edit.picked);
-        if (next.f.length) commitMesh(next, new Set());
-        else setNote('A part needs at least one face. Delete the part instead.');
-    };
+    const facesNow = () => (edit.mode === 'face' ? edit.picked : poly.convertSelection(mesh, pointsNow(), 'face'));
+    const oneStep = (name, make, fail, mode) => () => perform(meshOp(name, [], make, {fail, mode}), {});
+    /** Same result under the name this file uses (`picked`). */
+    const picking = (r, key) => r && {mesh: r.mesh, picked: r[key]};
+    const meshTools = mesh ? {
+        bridge: oneStep('Bridge', () => picking(poly.bridge(mesh, edit.mode, edit.picked), 'faces'),
+            'Pick two faces (or the rims of two holes) to connect.', 'face'),
+        subdivide: () => perform(meshOp('Subdivide', [['cuts', 'Times', 1, 3, 1]], v => {
+            let r = {mesh, faces: facesNow()};
+            for (let i = 0; i < v.cuts && r.mesh.f.length < 4000; i++) r = poly.subdivide(r.mesh, r.faces);
+            return picking(r, 'faces');
+        }, {mode: 'face'}), {cuts: 1}),
+        merge: oneStep('Merge', () => picking(poly.mergePoints(mesh, pointsNow()), 'points'),
+            'Pick at least two points to merge.', 'vertex'),
+        weld: () => perform(meshOp('Merge by Distance', [['near', 'Distance', 0.1, 20, 0.1]], v => {
+            const next = poly.weld(mesh, v.near);
+            setNote(`Removed ${poly.count(mesh) - poly.count(next)} points.`);
+            return {mesh: next};
+        }), {near: 0.5}),
+        fill: oneStep('Fill', () => picking(poly.fill(mesh, pointsNow()), 'faces'),
+            'Pick three or more points around a hole.', 'face'),
+        connect: oneStep('Connect', () => picking(tools.connect(mesh, pointsNow()), 'edges'),
+            'Pick two points across a face.', 'edge'),
+        smooth: () => perform(meshOp('Smooth', [['times', 'Repeat', 1, 10, 1]], v => {
+            let m = mesh;
+            for (let i = 0; i < v.times; i++) m = poly.smooth(m, pointsNow());
+            return {mesh: m, picked: edit.picked};
+        }), {times: 1}),
+        dissolve: oneStep('Dissolve', () => picking(tools.dissolve(mesh, edit.mode, edit.picked), 'faces'), null, 'face'),
+        separate: () => {
+            const faces = facesNow();
+            if (!faces.size || faces.size === mesh.f.length) {
+                setNote('Pick the faces that become a new part.');
+                return;
+            }
+            const [rest, piece] = splitPart(part, faces);
+            setEdit(null);
+            withParts(model.parts.map(p => (p.id === part.id ? rest : p)).concat(piece), {ids: [piece.id]});
+        },
+        flip: oneStep('Flip', () => ({mesh: poly.flip(mesh, edit.mode === 'face' ? edit.picked : null), picked: edit.picked})),
+        outside: oneStep('Recalculate', () => ({mesh: tools.outward(mesh), picked: edit.picked})),
+        remove: () => edit.picked.size && oneStep('Delete', () => ({mesh: poly.remove(mesh, edit.mode, edit.picked)}),
+            'A part needs at least one face. Delete the part instead.')()
+    } : {};
 
     const pickedColor = mesh && edit.mode === 'face' && Array.from(edit.picked).map(k => poly.colorOf(mesh, k))
         .find(Boolean);
-    const points = mesh ? poly.pointsOf(mesh, edit.mode, edit.picked) : new Set();
+    const points = mesh ? pointsNow() : new Set();
     const middle = points.size ? poly.average(Array.from(points).map(i => poly.point(mesh, i))) : null;
     const moveMiddle = (axis, v) => {
         const d = [0, 0, 0];
         d[axis] = v - middle[axis];
         commitMesh(poly.transform(mesh, points, p => [p[0] + d[0], p[1] + d[1], p[2] + d[2]]), edit.picked);
     };
-
     const paint = color => commitMesh(poly.paint(mesh, edit.picked, color), edit.picked);
 
     /** The modifier list changed the part (a new mesh means the old selection is gone). */
     const changePart = patch => {
         if (edit && patch.mesh) setEdit(Object.assign({}, edit, {picked: new Set()}));
-        updatePart(part.id, patch);
+        patchParts({[part.id]: patch});
+    };
+    const symmetry = part && (part.mods || []).find(m => m.type === 'mirror');
+    /** Model one side and the other follows. */
+    const toggleSymmetry = () => {
+        if (symmetry) {
+            changePart({mods: part.mods.map(m => (m === symmetry ? Object.assign({}, m, {on: !m.on}) : m))});
+            return;
+        }
+        try {
+            const p = toPoly(part);
+            changePart(Object.assign({}, p, {mesh: halve(p.mesh, 0), mods: addModifier(p.mods, makeModifier('mirror'))}));
+        } catch (e) {
+            setNote(e.message);
+        }
     };
 
     /* ---------- Files ---------- */
@@ -500,10 +627,10 @@ const ModelView = ({target}) => {
         if (!file) return;
         const view = pictureViewRef.current;
         try {
-            const picture = await readPicture(file);
+            const {src, ratio} = await readPicture(file, 1024);
             const b = editorRef.current.bounds();
-            setPicture(view, Object.assign({x: 0, y: b.center[1], size: Math.max(100, b.size[1]), opacity: 0.6}, picture));
-            editorRef.current.viewFrom(view);
+            setPicture(view, {x: 0, y: b.center[1], size: Math.max(100, b.size[1]), opacity: 0.6, src, ratio});
+            editorRef.current.viewFrom({front: 'front', side: 'right'}[view]);
         } catch (e) {
             setNote('That picture can\'t be read.');
         }
@@ -513,88 +640,245 @@ const ModelView = ({target}) => {
         pictureRef.current.click();
     };
 
-    const importFile = async file => {
-        if (!file) return;
-        setNote(`Importing ${file.name}…`);
-        try {
-            const p = await importModelFile(file);
-            setEdit(null);
-            commit(Object.assign({}, model, {parts: model.parts.concat(p)}));
-            setSelected(p.id);
-            setTimeout(() => editorRef.current && editorRef.current.frame(), 50);
-            print(`Imported ${file.name}`);
-            setNote('');
-        } catch (e) {
-            setNote(`Couldn't import ${file.name}: ${e.message || e}`);
+    const importFiles = async files => {
+        for (const file of files) {
+            setNote(`Importing ${file.name}…`);
+            try {
+                const p = await importModelFile(file);
+                const {commit: save, model: m} = api.current;
+                save(Object.assign({}, m, {parts: m.parts.concat(p)}), {ids: [p.id]});
+                print(`Imported ${file.name}`);
+                setNote('');
+            } catch (e) {
+                setNote(`Couldn't import ${file.name}: ${e.message || e}`);
+            }
         }
+        setTimeout(() => editorRef.current && editorRef.current.frame(), 80);
     };
-
-    const exportFile = async () => {
+    const exportFile = async format => {
         try {
-            downloadBlob(`${target.sprite.name}.glb`, await exportGlb(editorRef.current.exportable()));
+            downloadBlob(`${target.sprite.name}.${format}`, await exportModel(editorRef.current.exportable(), format));
         } catch (e) {
             setNote(`Couldn't export: ${e.message || e}`);
         }
     };
 
+    const setTexture = tex => eachPicked(() => ({tex}));
+    const onDrop = async e => {
+        const files = Array.from(e.dataTransfer.files);
+        if (!files.length) return;
+        e.preventDefault();
+        const id = editorRef.current.pick(e.clientX, e.clientY) || (part && part.id);
+        const picture = files.find(isPicture);
+        if (picture && id) {
+            const {src, small} = await readPicture(picture);
+            if (api.current.model.parts.find(x => x.id === id).kind === 'mesh') {
+                setNote('Imported models keep their own look. Press Tab to make this one editable first.');
+            } else {
+                api.current.patchParts({[id]: {tex: makeTexture({kind: 'picture', src, pixel: small, fit: 'stretch'})}}, {ids: [id]});
+            }
+        }
+        const models = files.filter(f => !isPicture(f));
+        if (models.length) importFiles(models);
+    };
+
+    /* ---------- Menus ---------- */
+
+    const grab = kind => () => editorRef.current.startGrab(kind);
+    const addItems = [
+        {title: 'Mesh'},
+        ...SHAPES.map(s => ({label: SHAPE_NAMES[s], icon: s, onClick: () => addShape(s)})),
+        {title: 'Low-poly characters'},
+        ...Object.keys(CHARACTERS).map(k => ({label: CHARACTERS[k].name, icon: 'person', onClick: () => addCharacter(k)})),
+        {title: 'Body parts'},
+        ...Object.keys(BODY_PARTS).map(k => ({label: k, icon: 'capsule', onClick: () => addParts(makeBodyPart(k))})),
+        '-',
+        {label: 'Import…', icon: 'open', onClick: () => fileRef.current.click()}
+    ];
+    const none = !picks.length;
+    const few = picks.length < 2;
+    const objectItems = [
+        {label: 'Move', key: 'G', onClick: grab('move'), disabled: none},
+        {label: 'Rotate', key: 'R', onClick: grab('rotate'), disabled: none},
+        {label: 'Scale', key: 'S', onClick: grab('scale'), disabled: none},
+        {label: 'Apply rotation & scale', key: 'Ctrl+A', onClick: bake, disabled: none},
+        '-',
+        {label: 'Duplicate', key: 'Shift+D', onClick: duplicate, disabled: none},
+        {label: 'Symmetrize', hint: 'Copy to the other side. "Left arm" becomes "Right arm".', onClick: symmetrize, disabled: none},
+        {label: 'Join', key: 'Ctrl+J', onClick: () => mergeParts(joinParts), disabled: few},
+        '-',
+        {label: 'Union', hint: 'Melt the picked parts into one', onClick: () => boolean('join'), disabled: few},
+        {label: 'Difference', hint: 'Cut the first parts out of the last one', onClick: () => boolean('cut'), disabled: few},
+        {label: 'Intersect', hint: 'Keep only where they overlap', onClick: () => boolean('overlap'), disabled: few},
+        '-',
+        {label: 'Shade smooth', onClick: () => shade(true), disabled: none},
+        {label: 'Shade flat', onClick: () => shade(false), disabled: none},
+        {label: 'Decimate', hint: 'Fewer faces: makes detailed models low-poly', onClick: decimate, disabled: none},
+        '-',
+        {label: 'Hide', key: 'H', onClick: () => hide(false), disabled: none},
+        {label: 'Show hidden', key: 'Alt+H', onClick: showAll},
+        {label: 'Delete', key: 'X', onClick: removeParts, disabled: none}
+    ];
+    const deleteItems = [
+        {label: 'Delete', onClick: meshTools.remove},
+        {label: 'Dissolve', hint: 'Remove it but keep the surface', onClick: meshTools.dissolve}
+    ];
+    const meshItems = {
+        vertex: [
+            {label: 'Merge at center', key: 'M', onClick: meshTools.merge},
+            {label: 'Merge by distance', onClick: meshTools.weld},
+            {label: 'Connect', key: 'J', onClick: meshTools.connect},
+            {label: 'Smooth', onClick: meshTools.smooth},
+            '-'
+        ].concat(deleteItems),
+        edge: [
+            {label: 'Extrude', key: 'E', onClick: () => extrude(true)},
+            {label: 'Bevel', key: 'Ctrl+B', onClick: () => bevel(true)},
+            {label: 'Loop cut', key: 'Ctrl+R', onClick: loopCut},
+            {label: 'Bridge', onClick: meshTools.bridge},
+            '-'
+        ].concat(deleteItems),
+        face: [
+            {label: 'Extrude', key: 'E', onClick: () => extrude(true)},
+            {label: 'Inset', key: 'I', onClick: () => inset(true)},
+            {label: 'Fill', key: 'F', onClick: meshTools.fill},
+            {label: 'Subdivide', onClick: meshTools.subdivide},
+            '-'
+        ].concat(deleteItems),
+        mesh: [
+            {label: 'Duplicate', key: 'Shift+D', onClick: duplicate},
+            {label: 'Separate', key: 'P', onClick: meshTools.separate},
+            '-',
+            {label: 'Flip normals', onClick: meshTools.flip},
+            {label: 'Recalculate outside', key: 'Shift+N', onClick: meshTools.outside},
+            '-'
+        ].concat(deleteItems)
+    };
+    const viewItems = [
+        {label: 'Frame selected', key: '.', onClick: () => editorRef.current.frame()},
+        {label: 'Perspective / flat', key: 'Num 5', onClick: () => editorRef.current.toggleFlat()},
+        '-',
+        ...[['front', 'Num 1'], ['back', 'Ctrl+Num 1'], ['right', 'Num 3'], ['left', 'Ctrl+Num 3'], ['top', 'Num 7'],
+            ['bottom', 'Ctrl+Num 7']].map(([v, key]) => ({label: v[0].toUpperCase() + v.slice(1),
+            key,
+            onClick: () => editorRef.current.viewFrom(v)})),
+        '-',
+        {label: 'Front reference picture…', onClick: () => askPicture('front')},
+        {label: 'Side reference picture…', onClick: () => askPicture('side')},
+        hasModel(o) ? '-' : null,
+        hasModel(o) ? {label: 'Back to a simple shape', onClick: backToShape} : null
+    ];
+    const selectItems = [
+        {label: 'All', key: 'A', onClick: selecting.all},
+        {label: 'None', key: 'Alt+A', onClick: selecting.none},
+        {label: 'Invert', key: 'Ctrl+I', onClick: selecting.invert},
+        {label: 'Box select', key: 'B', onClick: () => editorRef.current.startBox()}
+    ].concat(mesh ? [
+        {label: 'Linked', key: 'L', onClick: selecting.linked},
+        {label: 'More', key: 'Ctrl +', onClick: selecting.more},
+        {label: 'Less', key: 'Ctrl -', onClick: selecting.less},
+        {title: 'Alt+click picks a loop'}
+    ] : []);
+
+    const popAt = kind => setPopup(Object.assign({kind}, mouseRef.current));
+    const popupItems = {add: addItems,
+        delete: deleteItems,
+        context: mesh ? meshItems[edit.mode] : objectItems};
+    api.current.openMenu = (x, y, id) => {
+        if (id && !sel.includes(id)) pick([id]);
+        setPopup({x, y, kind: 'context'});
+    };
+
     /* ---------- Keyboard (while the mouse is over the workspace) ---------- */
 
-    const frame = () => editorRef.current && editorRef.current.frame();
-    const onKey = e => {
-        const tag = e.target && e.target.tagName;
-        if (!overRef.current || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    const clear = patch => (none || edit ? null : () => eachPicked(() => patch));
+    const actionFor = e => {
         const key = e.key.toLowerCase();
         const editor = editorRef.current;
-        let action = null;
-        if (editor && editor.live) {
-            action = () => editor.liveKey(key);
-        } else if (e.code in VIEW_KEYS) {
-            action = () => editor.viewFrom(VIEW_KEYS[e.code]);
-        } else if (e.ctrlKey || e.metaKey) {
-            action = {z: e.shiftKey ? redo : undo, y: redo, d: edit ? null : duplicate, b: edit && mesh ? () => bevel(true) : null}[key];
-        } else {
-            const anyMode = {'tab': toggleEdit, '.': frame, 'z': () => setXray(!xray)};
-            const t = TOOLS.find(x => x[3] === key);
-            if (t) {
-                // With something picked, it follows the mouse right away
-                anyMode[key] = () => {
-                    setTool(t[0]);
-                    if (t[0] !== 'select') editor.startGrab(t[0]);
-                };
-            }
-            const m = MODES.find(x => x[2] === key);
-            action = anyMode[key] || (edit && mesh ? {
-                e: () => extrude(true),
-                i: () => inset(true),
-                k: loopCut,
-                m: merge,
-                f: fill,
-                a: pickAll,
-                b: () => editor.startBox(),
-                n: flip,
-                o: () => setSoft(!soft),
-                x: removePicked,
-                delete: removePicked,
-                escape: toggleEdit
-            }[key] || (m && (() => setMode(m[0]))) : {f: frame, x: remove, delete: remove}[key]);
+        const code = e.code.replace(/^Key/, '').toLowerCase(); // with Alt, some keyboards type other letters
+        const ctrl = e.ctrlKey || e.metaKey;
+        if (editor.live) return () => editor.liveKey(key);
+        if (VIEW_KEYS[e.code]) return () => editor.viewFrom(VIEW_KEYS[e.code][ctrl ? 1 : 0]);
+        if (e.code === 'Numpad5') return () => editor.toggleFlat();
+        if (ctrl) {
+            return {'z': e.shiftKey ? redo : undo,
+                'y': redo,
+                'j': mesh ? null : () => mergeParts(joinParts),
+                'a': mesh ? null : bake,
+                'd': duplicate,
+                'i': selecting.invert,
+                'b': mesh ? () => bevel(true) : null,
+                'r': mesh ? loopCut : null,
+                '+': selecting.more,
+                '=': selecting.more,
+                '-': selecting.less}[key];
         }
+        if (e.altKey) {
+            return {a: selecting.none,
+                h: mesh ? null : showAll,
+                z: () => setXray(!xray),
+                g: clear({x: 0, y: 0, z: 0}),
+                r: clear({yaw: 0, pitch: 0, roll: 0}),
+                s: clear({sx: 100, sy: 100, sz: 100})}[code];
+        }
+        if (e.shiftKey) {
+            return {a: mesh ? null : () => popAt('add'),
+                d: duplicate,
+                h: mesh ? null : () => hide(true),
+                n: meshTools.outside,
+                z: () => setWire(!wire)}[key];
+        }
+        const t = TOOLS.find(x => x[3] === key);
+        if (t) {
+            // With something picked, it follows the mouse right away
+            return () => {
+                setTool(t[0]);
+                if (t[0] !== 'select') editor.startGrab(t[0]);
+            };
+        }
+        const any = {'tab': toggleEdit,
+            '.': () => editor.frame(),
+            'home': () => editor.frame(),
+            'z': () => setWire(!wire),
+            'a': selecting.all,
+            'b': () => editor.startBox(),
+            'n': () => setTab('item'),
+            'escape': selecting.none}[key];
+        if (any) return any;
+        if (!mesh) {
+            return {f: () => editor.frame(), h: () => hide(false), x: removeParts, delete: removeParts}[key];
+        }
+        const m = MODES.find(x => x[2] === key);
+        if (m) return () => setMode(m[0]);
+        return {e: () => extrude(true),
+            i: () => inset(true),
+            k: loopCut,
+            m: meshTools.merge,
+            f: meshTools.fill,
+            j: meshTools.connect,
+            p: meshTools.separate,
+            l: selecting.linked,
+            o: () => setSoft(!soft),
+            x: () => popAt('delete'),
+            delete: meshTools.remove}[key];
+    };
+    const keyRef = useRef(null);
+    keyRef.current = e => {
+        const tag = e.target && e.target.tagName;
+        if (!overRef.current || !editorRef.current || popup || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+        if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
+        const action = actionFor(e);
         if (!action) return;
         e.preventDefault();
         e.stopPropagation();
         action();
     };
-    const keyRef = useRef(onKey);
-    keyRef.current = onKey;
     useEffect(() => {
         const listen = e => keyRef.current(e);
         window.addEventListener('keydown', listen, true);
         return () => window.removeEventListener('keydown', listen, true);
     }, []);
 
-    const helpers = helpersOf(model);
-    const set = patch => {
-        if (part) updatePart(part.id, patch);
-    };
     const textTool = (label, title, onClick, disabled) => (
         <button
             className={styles.textTool}
@@ -603,6 +887,24 @@ const ModelView = ({target}) => {
             onClick={onClick}
         >{label}</button>
     );
+    const iconTool = (icon, title, on, onClick, disabled) => (
+        <button
+            key={title}
+            className={classNames(styles.tool, {[styles.toolOn]: on})}
+            disabled={disabled}
+            title={title}
+            onClick={onClick}
+        ><Icon name={icon} /></button>
+    );
+    const menu = (label, items, columns) => (
+        <Menu
+            key={label}
+            className={styles.textTool}
+            columns={columns}
+            items={items}
+            label={label}
+        />
+    );
 
     return (
         <div
@@ -610,127 +912,67 @@ const ModelView = ({target}) => {
             onPointerEnter={() => {
                 overRef.current = true;
             }}
-            onPointerMove={() => { // opened under the mouse: there's no "enter" then
+            onPointerMove={e => { // opened under the mouse: there's no "enter" then
                 overRef.current = true;
+                mouseRef.current = {x: e.clientX, y: e.clientY};
             }}
             onPointerLeave={() => {
                 overRef.current = false;
             }}
         >
             <div className={styles.modelBar}>
-                <button
-                    className={classNames(styles.textTool, styles.editToggle, {[styles.toolOn]: edit})}
-                    title="Edit points, edges and faces (Tab)"
-                    onClick={toggleEdit}
-                >{'Edit mesh'}</button>
+                <select
+                    className={styles.modeSelect}
+                    title="Object Mode: whole parts. Edit Mode: points, edges and faces. (Tab)"
+                    value={edit ? 'edit' : 'object'}
+                    onChange={e => {
+                        e.target.blur();
+                        toggleEdit();
+                    }}
+                >
+                    <option value="object">{'Object Mode'}</option>
+                    <option value="edit">{'Edit Mode'}</option>
+                </select>
+                {mesh ? MODES.map(([id, label, key, icon]) =>
+                    iconTool(icon, `${label} select (${key})`, edit.mode === id, () => setMode(id))) : null}
                 <span className={styles.sep} />
-                {TOOLS.map(([id, icon, title]) => (
-                    <button
-                        key={id}
-                        className={classNames(styles.tool, {[styles.toolOn]: tool === id})}
-                        title={title}
-                        onClick={() => setTool(id)}
-                    ><Icon name={icon} /></button>
-                ))}
-                <button
-                    className={classNames(styles.tool, {[styles.toolOn]: snap})}
-                    title="Snap (5 units, 15°)"
-                    onClick={() => setSnap(!snap)}
-                ><Icon name="magnet" /></button>
-                {mesh ? (
-                    <button
-                        className={classNames(styles.textTool, {[styles.toolOn]: soft})}
-                        title="Nearby points come along (O). The wheel changes how far it reaches."
-                        onClick={() => setSoft(!soft)}
-                    >{'Soft'}</button>
-                ) : null}
-                <span className={styles.sep} />
-                {mesh ? (
-                    <React.Fragment>
-                        {MODES.map(([id, label, key]) => (
-                            <button
-                                key={id}
-                                className={classNames(styles.textTool, {[styles.toolOn]: edit.mode === id})}
-                                title={`${label} (${key})`}
-                                onClick={() => setMode(id)}
-                            >{label}</button>
-                        ))}
-                        <span className={styles.sep} />
-                        {textTool('Extrude', 'Pull out (E, then move the mouse and click)', () => extrude(false))}
-                        {textTool('Inset', 'Shrink inside the face (I)', () => inset(false))}
-                        {textTool('Bevel', 'Soften edges (Ctrl+B)', () => bevel(false))}
-                        {textTool('Loop cut', 'Cut a ring around the mesh: point at an edge (K)', loopCut)}
-                        <Menu
-                            className={styles.textTool}
-                            label="More"
-                            title="More mesh tools"
-                            items={[
-                                {label: 'Subdivide', onClick: subdivide},
-                                {label: 'Bridge', hint: 'Connect two faces or holes', onClick: bridge},
-                                {label: 'Merge points', key: 'M', onClick: merge},
-                                {label: 'Fill a face', key: 'F', onClick: fill},
-                                {label: 'Smooth', onClick: smoothPoints},
-                                {label: 'Flip faces', key: 'N', onClick: flip},
-                                {label: 'Join doubles', onClick: weld},
-                                '-',
-                                {label: 'Select all', key: 'A', onClick: pickAll},
-                                {title: 'Alt+click picks a ring'},
-                                {label: 'Box select', key: 'B', onClick: () => editorRef.current.startBox()},
-                                {label: 'See through', key: 'Z', on: xray, onClick: () => setXray(!xray)},
-                                '-',
-                                {label: 'Delete', key: 'X', onClick: removePicked}
-                            ]}
-                        />
-                    </React.Fragment>
-                ) : (
-                    <React.Fragment>
-                        <Menu
-                            className={styles.textTool}
-                            icon="plus"
-                            label="Add"
-                            title="Add a part"
-                            items={SHAPES.map(s => ({label: SHAPE_NAMES[s], icon: s, onClick: () => addShape(s)}))}
-                        />
-                        {textTool('Duplicate', 'Duplicate (Ctrl+D)', duplicate, !part)}
-                        {textTool('Mirror copy', 'Mirror a copy across X', mirror, !part)}
-                        {textTool('Delete', 'Delete (X)', remove, !part)}
-                    </React.Fragment>
-                )}
+                {menu('View', viewItems)}
+                {menu('Select', selectItems)}
+                {mesh ? [['Mesh', 'mesh'], ['Vertex', 'vertex'], ['Edge', 'edge'], ['Face', 'face']]
+                    .map(([label, k]) => menu(label, meshItems[k])) : [menu('Add', addItems, true), menu('Object', objectItems)]}
                 <span className={styles.grow} />
                 {note ? <span className={styles.busy}>{note}</span> : null}
-                {textTool('Undo', 'Undo (Ctrl+Z)', undo, !undoRef.current.length)}
+                {iconTool('magnet', 'Snap (5 units, 15°)', snap, () => setSnap(!snap))}
+                {iconTool('soft', 'Proportional editing: nearby points come along (O). The wheel changes how far.', soft,
+                    () => setSoft(!soft))}
+                {iconTool('mirror', 'Symmetry: model one side, the other follows', !!(symmetry && symmetry.on),
+                    toggleSymmetry, !part)}
+                <span className={styles.sep} />
+                {iconTool('xray', 'X-ray (Alt+Z)', xray, () => setXray(!xray))}
+                {iconTool('world', 'Wireframe (Z)', wire, () => setWire(!wire))}
+                <span className={styles.sep} />
+                {iconTool('undo', 'Undo (Ctrl+Z)', false, undo, !undoRef.current.length)}
+                {iconTool('redo', 'Redo (Ctrl+Shift+Z)', false, redo, !redoRef.current.length)}
+                <span className={styles.sep} />
+                {textTool('Import', 'Add a 3D file: .glb, .gltf, .obj, .fbx or .stl (or drop it here)', () => fileRef.current.click())}
                 <Menu
-                    icon="more"
-                    title="File and view"
+                    className={styles.textTool}
+                    label="Export"
+                    title="Save this model as a file"
                     items={[
-                        {label: 'Import .glb, .gltf, .obj', onClick: () => fileRef.current.click()},
-                        {label: 'Export .glb', onClick: exportFile},
-                        '-',
-                        {label: 'Redo', key: 'Ctrl+Y', onClick: redo, disabled: !redoRef.current.length},
-                        {label: 'Frame', key: '.', onClick: frame},
-                        '-',
-                        {label: 'Front view', key: 'Num 1', onClick: () => editorRef.current.viewFrom('front')},
-                        {label: 'Side view', key: 'Num 3', onClick: () => editorRef.current.viewFrom('side')},
-                        {label: 'Top view', key: 'Num 7', onClick: () => editorRef.current.viewFrom('top')},
-                        {label: 'Perspective', key: 'Num 5', onClick: () => editorRef.current.viewFrom(null)},
-                        '-',
-                        {label: 'Front picture…',
-                            hint: 'A drawing to model from. Only you see it.',
-                            onClick: () => askPicture('front')},
-                        {label: 'Side picture…',
-                            hint: 'A drawing to model from. Only you see it.',
-                            onClick: () => askPicture('side')},
-                        hasModel(o) ? '-' : null,
-                        hasModel(o) ? {label: 'Back to a simple shape', onClick: backToShape} : null
+                        {label: '.glb', hint: 'For Blender, game engines and Cozier. Keeps colors and textures.', onClick: () => exportFile('glb')},
+                        {label: '.obj', onClick: () => exportFile('obj')},
+                        {label: '.stl', hint: 'For 3D printing', onClick: () => exportFile('stl')}
                     ]}
                 />
                 <input
                     ref={fileRef}
                     type="file"
-                    accept=".glb,.gltf,.obj"
+                    accept={ACCEPT}
+                    multiple
                     hidden
                     onChange={e => {
-                        importFile(e.target.files[0]);
+                        importFiles(Array.from(e.target.files));
                         e.target.value = '';
                     }}
                 />
@@ -746,205 +988,176 @@ const ModelView = ({target}) => {
                 />
             </div>
             <div className={styles.modelBody}>
-                <div className={styles.parts}>
-                    {model.parts.map(p => (
-                        <div
-                            key={p.id}
-                            className={classNames(styles.item, {[styles.itemSelected]: p.id === selected,
-                                [styles.itemOff]: helpers.has(p.id) && p.id !== selected})}
-                            title={helpers.has(p.id) ? 'Only used to cut or join another part' : null}
-                            onClick={() => setSelected(p.id)}
-                            onDoubleClick={() => p.id === selected && toggleEdit()}
-                        >
-                            <span className={styles.itemIcon}>
-                                <Icon name={{mesh: 'library', poly: 'mesh'}[p.kind] || p.shape} />
-                            </span>
-                            <span className={styles.itemName}>{p.name}</span>
-                            {p.color ? (
-                                <i
-                                    className={styles.swatch}
-                                    style={{background: p.color}}
-                                />
-                            ) : null}
-                        </div>
-                    ))}
-                </div>
                 <div
-                    ref={hostRef}
                     className={styles.modelViewport}
-                />
-                <div className={styles.partProps}>
-                    {mesh ? (
-                        <Section title="Selection">
-                            {middle ? (
-                                <Row label="Middle">
-                                    {['x', 'y', 'z'].map((k, i) => (
-                                        <NumberField
-                                            key={k}
-                                            axis={k}
-                                            label={k.toUpperCase()}
-                                            value={middle[i]}
-                                            onChange={v => moveMiddle(i, v)}
-                                        />
-                                    ))}
-                                </Row>
-                            ) : (
-                                <div className={styles.note}>
-                                    {'Click to pick. Shift adds, Alt picks a ring, B draws a box.'}
-                                </div>
-                            )}
-                            {edit.mode === 'face' && edit.picked.size ? (
-                                <Row label="Color">
-                                    <input
-                                        className={styles.color}
-                                        type="color"
-                                        value={pickedColor || part.color}
-                                        onChange={e => paint(e.target.value)}
-                                    />
-                                    {pickedColor ? textTool('Same as part', 'Remove this color', () => paint(null)) : null}
-                                </Row>
-                            ) : null}
-                            <Row label="Picked">
-                                <span className={styles.quiet}>
-                                    {`${edit.picked.size} ${COUNT_NAMES[edit.mode]}${edit.picked.size === 1 ? '' : 's'}`}
-                                </span>
-                            </Row>
-                            <Row label="Total">
-                                <span className={styles.quiet}>
-                                    {`${poly.count(mesh)} points · ${mesh.f.length} faces`}
-                                </span>
-                            </Row>
-                        </Section>
+                    onDragOver={e => {
+                        if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault();
+                    }}
+                    onDrop={onDrop}
+                >
+                    <div
+                        ref={hostRef}
+                        className={styles.canvasHost}
+                    />
+                    <div className={styles.shelf}>
+                        {TOOLS.map(([id, icon, title]) => iconTool(icon, title, tool === id, () => setTool(id)))}
+                        {mesh ? (
+                            <React.Fragment>
+                                <i className={styles.menuLine} />
+                                {iconTool('extrude', 'Extrude (E)', false, () => extrude(false))}
+                                {iconTool('inset', 'Inset (I)', false, () => inset(false))}
+                                {iconTool('bevel', 'Bevel (Ctrl+B)', false, () => bevel(false))}
+                                {iconTool('loopcut', 'Loop Cut (Ctrl+R)', false, loopCut)}
+                            </React.Fragment>
+                        ) : null}
+                    </div>
+                    {adjust && adjust.rev === model.rev ? (
+                        <AdjustPanel
+                            op={adjust.op}
+                            values={adjust.values}
+                            onChange={v => perform(adjust.op, v, true)}
+                            onClose={() => setAdjust(null)}
+                        />
                     ) : null}
-                    {part ? (
-                        <React.Fragment>
-                            <Section title="Part">
-                                <Row label="Name">
-                                    <input
-                                        key={part.id}
-                                        className={styles.textInput}
-                                        defaultValue={part.name}
-                                        onBlur={e => e.target.value !== part.name && set({name: e.target.value})}
-                                    />
-                                </Row>
+                </div>
+                <div className={styles.partProps}>
+                    <Outliner
+                        ghosts={helpersOf(model)}
+                        parts={model.parts}
+                        picked={sel}
+                        onEdit={toggleEdit}
+                        onPatch={(id, patch) => patchParts({[id]: patch})}
+                        onPick={(id, adding) => pick(adding ? sel.filter(x => x !== id).concat(sel.includes(id) ? [] : id) : [id])}
+                    />
+                    <div className={styles.propTabs}>
+                        {PROPERTY_TABS.map(([id, label]) => (
+                            <button
+                                key={id}
+                                className={classNames(styles.viewTab, {[styles.viewOn]: tab === id})}
+                                onClick={() => setTab(id)}
+                            >{label}</button>
+                        ))}
+                    </div>
+                    <div className={styles.propBody}>
+                        {part ? null : <div className={styles.quiet}>{'Nothing picked'}</div>}
+                        {part && tab === 'item' ? (
+                            <React.Fragment>
+                                {middle ? (
+                                    <Row label="Median">
+                                        {['x', 'y', 'z'].map((k, i) => (
+                                            <NumberField
+                                                key={k}
+                                                axis={k}
+                                                label={k.toUpperCase()}
+                                                value={middle[i]}
+                                                onChange={v => moveMiddle(i, v)}
+                                            />
+                                        ))}
+                                    </Row>
+                                ) : null}
                                 {edit ? null : (
-                                    <React.Fragment>
-                                        <Row label="Position">
-                                            {['x', 'y', 'z'].map(k => (
-                                                <NumberField
-                                                    key={k}
-                                                    axis={k}
-                                                    label={k.toUpperCase()}
-                                                    value={part[k]}
-                                                    onChange={v => set({[k]: v})}
-                                                />
-                                            ))}
-                                        </Row>
-                                        <Row label="Rotation">
-                                            {[['pitch', 'x'], ['yaw', 'y'], ['roll', 'z']].map(([k, a]) => (
-                                                <NumberField
-                                                    key={k}
-                                                    axis={a}
-                                                    label={a.toUpperCase()}
-                                                    step={5}
-                                                    value={part[k]}
-                                                    onChange={v => set({[k]: v})}
-                                                />
-                                            ))}
-                                        </Row>
-                                        <Row label="Size %">
-                                            {['x', 'y', 'z'].map(a => (
-                                                <NumberField
-                                                    key={a}
-                                                    axis={a}
-                                                    label={a.toUpperCase()}
-                                                    value={part[`s${a}`]}
-                                                    onChange={v => set({[`s${a}`]: Math.max(1, v)})}
-                                                />
-                                            ))}
-                                        </Row>
-                                    </React.Fragment>
+                                    <PlacePanel
+                                        part={part}
+                                        set={patch => patchParts({[part.id]: patch})}
+                                    />
                                 )}
-                                {part.kind === 'shape' ? (
-                                    <Row label="Shape">
-                                        <Select
-                                            value={part.shape}
-                                            options={SHAPES.map(s => [s, SHAPE_NAMES[s]])}
-                                            onChange={v => set({shape: v})}
-                                        />
-                                    </Row>
+                                {mesh ? (
+                                    <div className={styles.quiet}>
+                                        {`${poly.count(mesh)} vertices · ${mesh.f.length} faces · ${edit.picked.size} picked`}
+                                    </div>
                                 ) : null}
-                                {part.kind === 'mesh' ? null : (
-                                    <Row label="Color">
-                                        <input
-                                            className={styles.color}
-                                            type="color"
-                                            value={part.color}
-                                            onChange={e => set({color: e.target.value})}
-                                        />
-                                        <Select
-                                            value={part.material}
-                                            options={MATERIALS.map(m => [m, MATERIAL_NAMES[m]])}
-                                            onChange={v => set({material: v})}
-                                        />
-                                    </Row>
-                                )}
-                                {part.kind === 'poly' ? (
-                                    <Row label="Rounded">
-                                        <Toggle
-                                            value={!!part.smooth}
-                                            onChange={v => set({smooth: v})}
-                                        />
-                                    </Row>
-                                ) : null}
-                            </Section>
+                            </React.Fragment>
+                        ) : null}
+                        {part && tab === 'modifiers' ? (
                             <ModifierList
                                 part={part}
                                 model={model}
                                 onChange={changePart}
                                 onNote={setNote}
                             />
-                        </React.Fragment>
-                    ) : <div className={styles.note}>{'Pick a part, or add one.'}</div>}
-                    {Object.keys(o.refs || {}).map(view => (
-                        <Section
-                            key={view}
-                            title={PICTURE_NAMES[view]}
-                        >
-                            <Row label="Place">
-                                <NumberField
-                                    label="X"
-                                    value={o.refs[view].x}
-                                    onChange={v => setPicture(view, {x: v})}
+                        ) : null}
+                        {part && tab === 'material' && part.kind === 'mesh' ? (
+                            <div className={styles.quiet}>{'This file brought its own look. Press Tab to make it editable.'}</div>
+                        ) : null}
+                        {part && tab === 'material' && part.kind !== 'mesh' ? (
+                            <React.Fragment>
+                                {mesh && edit.mode === 'face' && edit.picked.size ? (
+                                    <ColorRow
+                                        value={pickedColor || part.color}
+                                        onChange={paint}
+                                    >
+                                        <span className={styles.quiet}>{'picked faces'}</span>
+                                        {pickedColor ? textTool('Clear', 'Same color as the part', () => paint(null)) : null}
+                                    </ColorRow>
+                                ) : (
+                                    <ColorRow
+                                        value={part.color}
+                                        onChange={color => eachPicked(() => ({color}))}
+                                    >
+                                        <Select
+                                            value={part.material}
+                                            options={MATERIALS.map(m => [m, MATERIAL_NAMES[m]])}
+                                            onChange={material => eachPicked(() => ({material}))}
+                                        />
+                                    </ColorRow>
+                                )}
+                                <div className={styles.propTitle}>{'Texture'}</div>
+                                <TexturePanel
+                                    size={tileFor(part)}
+                                    tex={part.tex}
+                                    onChange={setTexture}
+                                    onError={setNote}
                                 />
-                                <NumberField
-                                    label="Y"
-                                    value={o.refs[view].y}
-                                    onChange={v => setPicture(view, {y: v})}
-                                />
-                            </Row>
-                            <Row label="Height">
-                                <NumberField
-                                    label="↕"
-                                    value={o.refs[view].size}
-                                    onChange={v => setPicture(view, {size: Math.max(1, v)})}
-                                />
-                            </Row>
-                            <Row label="Opacity">
-                                <Slider
-                                    min={0.05}
-                                    max={1}
-                                    step={0.05}
-                                    value={o.refs[view].opacity}
-                                    format={v => `${Math.round(v * 100)}%`}
-                                    onChange={v => setPicture(view, {opacity: v})}
-                                />
-                            </Row>
-                            {textTool('Remove picture', 'Remove this picture', () => setPicture(view, null))}
-                        </Section>
-                    ))}
+                            </React.Fragment>
+                        ) : null}
+                        {tab === 'item' ? Object.keys(o.refs || {}).map(view => (
+                            <Section
+                                key={view}
+                                title={PICTURE_NAMES[view]}
+                            >
+                                <Row label="Place">
+                                    <NumberField
+                                        label="X"
+                                        value={o.refs[view].x}
+                                        onChange={v => setPicture(view, {x: v})}
+                                    />
+                                    <NumberField
+                                        label="Y"
+                                        value={o.refs[view].y}
+                                        onChange={v => setPicture(view, {y: v})}
+                                    />
+                                </Row>
+                                <Row label="Height">
+                                    <NumberField
+                                        label="↕"
+                                        value={o.refs[view].size}
+                                        onChange={v => setPicture(view, {size: Math.max(1, v)})}
+                                    />
+                                </Row>
+                                <Row label="Opacity">
+                                    <Slider
+                                        min={0.05}
+                                        max={1}
+                                        step={0.05}
+                                        value={o.refs[view].opacity}
+                                        format={v => `${Math.round(v * 100)}%`}
+                                        onChange={v => setPicture(view, {opacity: v})}
+                                    />
+                                </Row>
+                                {textTool('Remove picture', 'Remove this picture', () => setPicture(view, null))}
+                            </Section>
+                        )) : null}
+                    </div>
                 </div>
             </div>
+            {popup ? (
+                <MenuList
+                    at={popup}
+                    columns={popup.kind === 'add'}
+                    items={popupItems[popup.kind]}
+                    onClose={() => setPopup(null)}
+                />
+            ) : null}
         </div>
     );
 };

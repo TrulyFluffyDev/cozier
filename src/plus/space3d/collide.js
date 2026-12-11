@@ -251,7 +251,16 @@ const finish = pieces => {
     return {pieces, min, max};
 };
 
-const hasParts = o => !!(o.model && o.model.parts && o.model.parts.length);
+const hasParts = o => !!(o.shape !== 'sprite' && o.model && o.model.parts && o.model.parts.length);
+
+/** A 2D sprite: as tall as its costume. One that turns to the camera is the same from every side. */
+const flatPieces = (o, m) => {
+    const [w, h] = o.flatSize || [100, 100];
+    const fixed = o.face === 'fixed';
+    return [{kind: fixed ? 'box' : 'cylinder',
+        m: scaled(m, w / 100 * (fixed ? 1 : 0.7), h / 100, fixed ? 0.04 : w / 100 * 0.7),
+        c: [0, 0, 0]}];
+};
 
 /**
  * Collision pieces of an object, relative to its position.
@@ -264,12 +273,13 @@ const colliderOf = o => {
     const turn = rotation(o.yaw, upright ? 0 : o.pitch, upright ? 0 : o.roll);
     if (o.hitbox) return finish(sizedPieces(o.hitbox, turn, [0, 0, 0]));
     const m = scaled(turn, o.sx / 100, o.sy / 100, o.sz / 100);
+    if (o.shape === 'sprite') return finish(flatPieces(o, m));
     if (!hasParts(o)) return finish(shapePieces(o.shape, m, [0, 0, 0]));
     const exact = o.body === 'solid';
     const center = o.model.center || [0, 0, 0];
     const helpers = helpersOf(o.model);
     let pieces = [];
-    o.model.parts.forEach(part => {
+    o.model.parts.filter(p => !p.hidden).forEach(part => {
         if (helpers.has(part.id)) return; // only there to cut another part
         const c = apply(m, [part.x - center[0], part.y - center[1], part.z - center[2]]);
         const pm = mul(m, scaled(rotation(part.yaw, part.pitch, part.roll),

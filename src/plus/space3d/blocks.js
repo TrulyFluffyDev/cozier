@@ -1,15 +1,21 @@
 /**
- * Blocks for the 3D space, as three built-in categories:
+ * Blocks for the 3D space, as built-in categories:
  * - 3D: move, turn, size and looks of the object the script belongs to
  * - Physics 3D: bodies, your own movement, touching, hitboxes, rays
  * - Camera & World: camera modes, sky, time of day, fog, output
+ * - Animation 3D and 2.5D: see blocks-play.js
  * - HUD: text, bars and screen corners for 2D sprites drawn over the game
  * They only show in 3D projects (see toolbox filtering in toolbox.js).
  */
 import {
     BODIES, CAMERA_MODES, HITBOX_SHAPES, MATERIALS, SHAPES, findObject, fx, getSpace, getVm, getWorld, isPlaying,
-    normalizeHitbox, objectTargets, pick, print, rt, updateWorld
+    normalizeHitbox, pick, print, rt, updateWorld
 } from './state';
+import {cast, clamp, icon, number, objectMenu, text, withRedraw} from './block-tools';
+import {ANIM_ID, FLAT_ID, createAnimationBlocks, createFlatBlocks} from './blocks-play';
+import {eyesOf, hit as hitThing, hitAhead} from './hits';
+import {lookWithMouse, stopLooking} from './mouse-look';
+import {PATTERN_NAMES} from './pattern-names';
 import {
     bumped, forward, frameScale, frameTime, hitBy, inHitbox, jump as jumpBody, move, raycast, touching
 } from './physics';
@@ -19,11 +25,6 @@ const OBJECT_ID = 'cozier3d';
 const PHYSICS_ID = 'cozier3dPhysics';
 const CAMERA_ID = 'cozier3dCamera';
 const HUD_ID = 'cozier3dHud';
-
-const icon = (fill, inner) => `data:image/svg+xml;base64,${btoa(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">` +
-    `<circle cx="20" cy="20" r="20" fill="${fill}"/>${inner}</svg>`
-)}`;
 
 const CUBE = '<path d="M20 8l11 6v12l-11 6-11-6V14z" fill="none" stroke="#fff" stroke-width="2.4" ' +
     'stroke-linejoin="round"/><path d="M9 14l11 6 11-6M20 20v12" fill="none" stroke="#fff" stroke-width="2.4" ' +
@@ -36,22 +37,6 @@ const CAM = '<rect x="7" y="13" width="18" height="14" rx="3" fill="#fff"/><path
 
 const SCREEN = '<rect x="7" y="10" width="26" height="18" rx="2.5" fill="none" stroke="#fff" stroke-width="2.4"/>' +
     '<path d="M11 15h8M11 19.5h5" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>';
-
-const cast = {
-    num: v => {
-        const n = Number(v);
-        return Number.isFinite(n) ? n : 0;
-    },
-    str: v => String(v)
-};
-
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-
-const objectMenu = (runtime, extra = []) => {
-    const names = objectTargets(runtime, false).map(t => t.sprite.name);
-    const items = extra.concat(names.map(n => ({text: n, value: n})));
-    return items.length ? items : [{text: '(no objects yet)', value: ''}];
-};
 
 const resolveTarget = (runtime, util, name) => {
     if (name === '_myself_') return util.target;
@@ -124,6 +109,7 @@ const createObjectBlocks = () => class Cozier3D {
         runtime.on('PROJECT_STOP_ALL', () => {
             tweens.forEach(tw => tw.resolve());
             tweens.clear();
+            stopLooking();
         });
     }
 
@@ -205,6 +191,10 @@ const createObjectBlocks = () => class Cozier3D {
                     blockType: 'command',
                     text: 'set material to [M]',
                     arguments: {M: {type: 'string', menu: 'materials', defaultValue: 'toon'}}},
+                {opcode: 'setTexture',
+                    blockType: 'command',
+                    text: 'set texture to [T] size [V]',
+                    arguments: {T: text('bricks', 'textures'), V: number(100)}},
                 {opcode: 'setShape',
                     blockType: 'command',
                     text: 'set shape to [S]',
@@ -245,6 +235,7 @@ const createObjectBlocks = () => class Cozier3D {
                 keys: {acceptReporters: false, items: Object.keys(KEY_SETS)},
                 materials: {acceptReporters: true, items: MATERIALS},
                 shapes: {acceptReporters: true, items: SHAPES},
+                textures: {acceptReporters: true, items: ['none'].concat(PATTERN_NAMES)},
                 above: {acceptReporters: false, items: ['label', 'bar', 'both']},
                 objects: {acceptReporters: true, items: 'objectsMenu'}
             }
@@ -425,6 +416,20 @@ const createObjectBlocks = () => class Cozier3D {
         if (util.target.cozier3d && MATERIALS.includes(m)) util.target.cozier3d.material = m;
     }
 
+    setTexture (args, util) {
+        const o = util.target.cozier3d;
+        const kind = cast.str(args.T).toLowerCase();
+        if (!o || (kind !== 'none' && !PATTERN_NAMES.includes(kind))) return;
+        const size = clamp(cast.num(args.V), 5, 10000);
+        const tex = kind === 'none' ? null : {kind, size, turn: 0, fit: 'tile', pixel: false};
+        if (o.model && o.model.parts) {
+            o.model = Object.assign({}, o.model, {rev: `${kind}-${size}`,
+                parts: o.model.parts.map(p => Object.assign({}, p, {tex}))});
+        } else {
+            o.tex = tex;
+        }
+    }
+
     setShape (args, util) {
         const s = cast.str(args.S).toLowerCase();
         if (util.target.cozier3d && SHAPES.includes(s)) util.target.cozier3d.shape = s;
@@ -494,6 +499,11 @@ const RULES = [
     {text: 'steepest slope °', value: 'maxSlope'}
 ];
 const RAY_ITEMS = ['object', 'distance', 'x', 'y', 'z', 'surface x', 'surface y', 'surface z'];
+const HIT_ITEMS = [{text: 'object', value: 'object'}, {text: 'distance to what', value: 'distance'},
+    {text: 'x of what', value: 'x'}, {text: 'y of what', value: 'y'}, {text: 'z of what', value: 'z'}];
+const HIT_ME_ITEMS = [{text: 'power', value: 'power'}, {text: 'sender', value: 'by'}, {text: 'x', value: 'x'},
+    {text: 'y', value: 'y'}, {text: 'z', value: 'z'}];
+const round = v => Math.round(v * 100) / 100;
 const NAME_ARG = {type: 'string', defaultValue: 'sword'};
 const SIZE_ARGS = {
     SHAPE: {type: 'string', menu: 'hitShapes', defaultValue: 'box'},
@@ -647,6 +657,29 @@ const createPhysicsBlocks = () => class Cozier3DPhysics {
                     text: '[SHOW] hitbox outlines',
                     arguments: {SHOW: {type: 'string', menu: 'showHide', defaultValue: 'show'}}},
                 '---',
+                {blockType: 'label', text: 'Hits'},
+                {opcode: 'hitLook',
+                    blockType: 'command',
+                    text: 'hit what I look at within [DIST] with power [P]',
+                    arguments: {DIST: number(3000), P: number(10)}},
+                {opcode: 'hitBoxed',
+                    blockType: 'command',
+                    text: 'hit things in my hitbox [NAME] with power [P]',
+                    arguments: {NAME: NAME_ARG, P: number(10)}},
+                {opcode: 'whatHit',
+                    blockType: 'reporter',
+                    text: '[WHAT] I hit',
+                    arguments: {WHAT: text('object', 'hitItems')}},
+                {opcode: 'whenHit',
+                    blockType: 'event',
+                    isEdgeActivated: false,
+                    shouldRestartExistingThreads: true,
+                    text: 'when I get hit'},
+                {opcode: 'hitInfo',
+                    blockType: 'reporter',
+                    text: '[WHAT] of the hit',
+                    arguments: {WHAT: text('power', 'hitMeItems')}},
+                '---',
                 {blockType: 'label', text: 'Rays'},
                 {opcode: 'rayGives',
                     blockType: 'reporter',
@@ -674,6 +707,8 @@ const createPhysicsBlocks = () => class Cozier3DPhysics {
                 hitShapes: {acceptReporters: false, items: HITBOX_SHAPES},
                 showHide: {acceptReporters: false, items: ['show', 'hide']},
                 rayItems: {acceptReporters: false, items: RAY_ITEMS},
+                hitItems: {acceptReporters: false, items: HIT_ITEMS},
+                hitMeItems: {acceptReporters: false, items: HIT_ME_ITEMS},
                 touchables: {acceptReporters: true, items: 'touchMenu'}
             }
         };
@@ -681,6 +716,30 @@ const createPhysicsBlocks = () => class Cozier3DPhysics {
 
     touchMenu () {
         return objectMenu(this.runtime, [{text: 'anything', value: '_any_'}]);
+    }
+
+    hitLook (args, util) {
+        if (util.target.cozier3d) hitAhead(this.runtime, util.target, Math.max(0, cast.num(args.DIST)), cast.num(args.P));
+    }
+
+    hitBoxed (args, util) {
+        const me = util.target;
+        if (!me.cozier3d) return;
+        const found = inHitbox(me, cast.str(args.NAME), '_any_', this.runtime);
+        found.forEach(t => hitThing(this.runtime, me, t, cast.num(args.P), [t.cozier3d.x, t.cozier3d.y, t.cozier3d.z]));
+        if (!found.length) rt(me).struck = null;
+    }
+
+    whatHit (args, util) {
+        const s = util.target.cozier3d && rt(util.target).struck;
+        if (!s) return '';
+        return args.WHAT === 'object' ? s.name : round(s[args.WHAT]);
+    }
+
+    hitInfo (args, util) {
+        const h = util.target.cozier3d && rt(util.target).hit;
+        if (!h) return '';
+        return args.WHAT === 'by' ? h.by : round(h[args.WHAT]);
     }
 
     setBody (args, util) {
@@ -875,9 +934,9 @@ const createPhysicsBlocks = () => class Cozier3DPhysics {
     }
 
     ray (util, dist) {
-        const o = util.target.cozier3d;
-        if (!o) return null;
-        return raycast(this.runtime, [o.x, o.y, o.z], forward(o.yaw, o.pitch), dist, util.target);
+        if (!util.target.cozier3d) return null;
+        const {from, way} = eyesOf(util.target);
+        return raycast(this.runtime, from, way, dist, util.target);
     }
 
     thingAhead (args, util) {
@@ -894,13 +953,18 @@ const createPhysicsBlocks = () => class Cozier3DPhysics {
 const MODE_ITEMS = [
     {text: 'follow behind', value: 'follow'},
     {text: 'look down at', value: 'top-down'},
-    {text: 'see through the eyes of', value: 'eyes'}
+    {text: 'see through the eyes of', value: 'eyes'},
+    {text: 'side view of', value: 'side'},
+    {text: 'diagonal view of', value: 'diagonal'}
 ];
 
 const MODE_PRESETS = {
     'follow': {angle: 25, distance: 600},
     'top-down': {angle: 55, distance: 1100},
-    'eyes': {}
+    'eyes': {},
+    // These two are 'follow', set up for 2.5D
+    'side': {mode: 'follow', yaw: 0, angle: 8, distance: 1100, fov: 40},
+    'diagonal': {mode: 'follow', yaw: 45, angle: 35, distance: 2600, fov: 20}
 };
 
 const createCameraBlocks = () => class Cozier3DCamera {
@@ -955,6 +1019,14 @@ const createCameraBlocks = () => class Cozier3DCamera {
                     blockType: 'command',
                     text: 'set field of view to [V]',
                     arguments: {V: {type: 'number', defaultValue: 60}}},
+                {opcode: 'mouseLook',
+                    blockType: 'command',
+                    text: 'look around with the mouse: [ON] speed [V] %',
+                    arguments: {ON: text('on', 'onOff'), V: number(100)}},
+                {opcode: 'holdUp',
+                    blockType: 'command',
+                    text: 'hold me in front of the camera at right [X] up [Y] forward [Z]',
+                    arguments: {X: number(25), Y: number(-20), Z: number(60)}},
                 {opcode: 'cameraProp',
                     blockType: 'reporter',
                     text: 'camera [PROP]',
@@ -991,6 +1063,7 @@ const createCameraBlocks = () => class Cozier3DCamera {
             ],
             menus: {
                 cameraMode: {acceptReporters: false, items: MODE_ITEMS},
+                onOff: {acceptReporters: false, items: ['on', 'off']},
                 targets: {acceptReporters: true, items: 'targetsMenu'},
                 camProps: {acceptReporters: false, items: ['direction', 'angle', 'distance', 'x', 'y', 'z']},
                 xyz: {acceptReporters: false, items: ['x', 'y', 'z']}
@@ -1003,12 +1076,21 @@ const createCameraBlocks = () => class Cozier3DCamera {
     }
 
     follow (args, util) {
-        if (!CAMERA_MODES.includes(args.MODE)) return;
+        if (!CAMERA_MODES.includes(args.MODE) && !MODE_PRESETS[args.MODE]) return;
         const t = resolveTarget(this.runtime, util, cast.str(args.OBJ));
         const name = t && !t.isStage ? t.sprite.name : '';
         const cam = getWorld().camera;
         const preset = cam.mode === args.MODE ? {} : MODE_PRESETS[args.MODE];
         updateWorld({camera: Object.assign({mode: args.MODE, target: name}, preset)});
+    }
+
+    mouseLook (args) {
+        lookWithMouse(args.ON !== 'off', clamp(cast.num(args.V), 0, 1000));
+    }
+
+    holdUp (args, util) {
+        if (!util.target.cozier3d) return;
+        Object.assign(rt(util.target), {hold: null, onCam: [cast.num(args.X), cast.num(args.Y), cast.num(args.Z)]});
     }
 
     setDistance (args) {
@@ -1164,34 +1246,13 @@ const createHudBlocks = () => class Cozier3DHud {
     }
 };
 
-/**
- * The compiler only lets a forever loop wait for the next frame when something asked for a redraw.
- * 3D blocks change the world, not the 2D stage, so every command asks for one itself.
- * @param {function} create returns the extension class
- * @return {function} returns the wrapped class
- */
-const withRedraw = create => () => {
-    const Base = create();
-    return class extends Base {
-        constructor (runtime) {
-            super(runtime);
-            this.getInfo().blocks.forEach(block => {
-                if (!block || block.blockType !== 'command' || typeof this[block.opcode] !== 'function') return;
-                const run = this[block.opcode].bind(this);
-                this[block.opcode] = (args, util) => {
-                    runtime.requestRedraw();
-                    return run(args, util);
-                };
-            });
-        }
-    };
-};
-
 const SPACE3D_EXTENSIONS = [
     [OBJECT_ID, withRedraw(createObjectBlocks)],
     [PHYSICS_ID, withRedraw(createPhysicsBlocks)],
+    [ANIM_ID, withRedraw(createAnimationBlocks)],
+    [FLAT_ID, withRedraw(createFlatBlocks)],
     [CAMERA_ID, withRedraw(createCameraBlocks)],
     [HUD_ID, withRedraw(createHudBlocks)]
 ];
 
-export {OBJECT_ID, PHYSICS_ID, CAMERA_ID, HUD_ID, SPACE3D_EXTENSIONS};
+export {ANIM_ID, CAMERA_ID, FLAT_ID, HUD_ID, OBJECT_ID, PHYSICS_ID, SPACE3D_EXTENSIONS};

@@ -18,14 +18,19 @@ import EditorView from './editor-view';
 import {start as startRenderer} from './render';
 import Splitters from './splitters.jsx';
 import ModelView from './model-view.jsx';
-import {hasModel, importModelFile} from './model';
+import AnimateView from './animate-view.jsx';
+import SpriteBar, {is2D, isFlat} from './sprite-bar.jsx';
+import {TexturePanel} from './model-panels.jsx';
+import {ACCEPT, hasModel, importModelFile} from './model';
+import {FACES} from './flat';
 import {colliderOf} from './collide';
 import {PINS, editHud, isPinned, pinTo} from './hud';
 import downloadBlob from '../../lib/download-blob';
 import {
-    BODIES, CAMERA_MODES, HITBOX_SHAPES, MATERIALS, PREFABS, SHAPES, addHudSprite, addObject, addPrefab, clearLog,
-    getLog, getShowHitboxes, getSpace, getVersion, getWorld, isPlaying, makeObject, normalizeHitbox, print,
-    setShowHitboxes, chooseSpace, subscribe, touch, updateObject, updateWorld
+    BODIES, CAMERA_MODES, HITBOX_SHAPES, MATERIALS, PREFABS, SHAPES, addFolder, addHudSprite, addObject, addPrefab,
+    clearLog, getFolders, getLog, getShowHitboxes, getSpace, getVersion, getWorld, isPlaying, makeFlat, makeObject,
+    normalizeHitbox, print, putInFolder, removeFolder, renameFolder, setLibrarySprites, setShowHitboxes, chooseSpace,
+    subscribe, touch, updateObject, updateWorld
 } from './state';
 import {setState, usePlusState} from '../store';
 import {activateTab} from '../../reducers/editor-tab';
@@ -40,7 +45,7 @@ const exportObject = (vm, target) => vm.exportSprite(target.id)
     .then(blob => downloadBlob(`${target.sprite.name}.sprite3`, blob));
 
 /**
- * Bring in a file: a .sprite3 (an object or a HUD sprite) or a 3D model (.glb, .gltf, .obj) as a new object.
+ * Bring in a file: a .sprite3 (an object or a HUD sprite) or a 3D model (.glb, .gltf, .obj, .fbx, .stl) as a new object.
  * @param {VirtualMachine} vm the VM
  * @param {File} file the file
  * @return {Promise} done
@@ -59,6 +64,7 @@ const importFile = async (vm, file) => {
         target.cozier3d.model = {rev: 1, parts: [part], size: [100, 100, 100], center: [0, 0, 0]};
         touch();
         print(`Imported ${file.name}. Open Model to change it.`);
+        return target;
     } catch (e) {
         print(`Couldn't import ${file.name}: ${e.message || e}`);
     }
@@ -110,7 +116,9 @@ const VIEWS = [
     {id: 'scene', label: 'Scene'},
     {id: 'game', label: 'Game'},
     {id: 0, label: 'Code'},
-    {id: 1, label: 'Looks'},
+    {id: 'model', label: 'Model'},
+    {id: 'animate', label: 'Animate'},
+    {id: 1, label: '2D Sprites'},
     {id: 2, label: 'Sounds'},
     {id: 3, label: 'Particles'}
 ];
@@ -119,14 +127,35 @@ const round = v => Math.round(v * 100) / 100;
 
 /* ---------- Scene tree ---------- */
 
+const DRAGGED = 'text/x-cozier-item'; // a sprite dragged to a folder
+
 const TreeItem = ({icon, name, selected, visible, onSelect, onRename, onToggle, onCode, onDelete,
-    hasCode}) => {
-    const [editing, setEditing] = useState(false);
+    hasCode, inside, dragId, onDropItem, startNamed}) => {
+    const [editing, setEditing] = useState(!!startNamed);
+    const [over, setOver] = useState(false);
     return (
         <div
-            className={classNames(styles.item, {[styles.itemSelected]: selected})}
+            className={classNames(styles.item, {[styles.itemSelected]: selected,
+                [styles.itemInside]: inside,
+                [styles.itemOver]: over})}
+            draggable={!!dragId && !editing}
             onClick={onSelect}
             onDoubleClick={() => onRename && setEditing(true)}
+            onDragStart={e => e.dataTransfer.setData(DRAGGED, dragId)}
+            onDragOver={e => {
+                if (!onDropItem || !Array.from(e.dataTransfer.types).includes(DRAGGED)) return;
+                e.preventDefault();
+                setOver(true);
+            }}
+            onDragLeave={() => setOver(false)}
+            onDrop={e => {
+                setOver(false);
+                const id = onDropItem && e.dataTransfer.getData(DRAGGED);
+                if (!id) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onDropItem(id);
+            }}
         >
             <Icon
                 name={icon}
@@ -184,15 +213,19 @@ const TreeItem = ({icon, name, selected, visible, onSelect, onRename, onToggle, 
 };
 
 TreeItem.propTypes = {
+    dragId: PropTypes.string,
     hasCode: PropTypes.bool,
     icon: PropTypes.string,
+    inside: PropTypes.bool,
     name: PropTypes.string,
     onCode: PropTypes.func,
     onDelete: PropTypes.func,
+    onDropItem: PropTypes.func,
     onRename: PropTypes.func,
     onSelect: PropTypes.func,
     onToggle: PropTypes.func,
     selected: PropTypes.bool,
+    startNamed: PropTypes.bool,
     visible: PropTypes.bool
 };
 
@@ -203,7 +236,7 @@ const selectTarget = (vm, t, view, focus = null) => {
     vm.setEditingTarget(t.id);
     const next = {engineFocus: focus};
     if (!isPlaying()) {
-        if (!t.isStage && !t.cozier3d && (view === 'scene' || view === 'model')) next.engineView = 'game';
+        if (!t.isStage && !t.cozier3d && (view === 'scene' || view === 'model' || view === 'animate')) next.engineView = 'game';
         if ((t.isStage || t.cozier3d) && view === 'game') next.engineView = 'scene';
     }
     setState(next);
@@ -211,19 +244,29 @@ const selectTarget = (vm, t, view, focus = null) => {
 
 const FILTER_FROM = 12; // show the search box once there are this many sprites
 
+const closed = new Set(); // folders that are closed, until the page reloads
+
 const SceneDock = ({vm, focus, view, onOpenCode, onOpenLibrary, onOpenLooks, viewRef}) => {
     const [filter, setFilter] = useState('');
+    const [newFolder, setNewFolder] = useState(null);
+    const [, setOpened] = useState(0);
     const fileRef = useRef(null);
     const stage = vm.runtime.getTargetForStage();
     const editing = vm.editingTarget;
     const sprites = vm.runtime.targets.filter(t => t.isOriginal && !t.isStage);
     const searching = sprites.length >= FILTER_FROM;
     const match = t => !searching || t.sprite.name.toLowerCase().includes(filter.toLowerCase());
-    const objects = sprites.filter(t => t.cozier3d && match(t));
-    const hud = sprites.filter(t => !t.cozier3d && match(t));
+    const folders = getFolders();
+    const loose = t => match(t) && (!t.cozierFolder || (searching && filter));
+    const objects = sprites.filter(t => t.cozier3d && loose(t));
+    const hud = sprites.filter(t => !t.cozier3d && loose(t));
+    const moveTo = folder => id => putInFolder(vm.runtime.getTargetById(id), folder);
     const item = t => (
         <TreeItem
             key={t.id}
+            dragId={t.id}
+            inside={!!t.cozierFolder}
+            onDropItem={folders.length ? moveTo(t.cozierFolder) : null}
             hasCode={hasScripts(t)}
             icon={t.cozier3d ? t.cozier3d.shape : 'hud'}
             name={t.sprite.name}
@@ -242,6 +285,34 @@ const SceneDock = ({vm, focus, view, onOpenCode, onOpenLibrary, onOpenLooks, vie
             }}
         />
     );
+    const showAll = (list, on) => {
+        list.forEach(t => t.setVisible(on));
+        touch();
+    };
+    const folder = name => {
+        const inside = sprites.filter(t => t.cozierFolder === name);
+        const shown = inside.some(t => t.visible);
+        const isClosed = closed.has(name);
+        return (
+            <React.Fragment key={name}>
+                <TreeItem
+                    icon={isClosed ? 'folder' : 'open'}
+                    name={name}
+                    startNamed={name === newFolder}
+                    visible={shown || !inside.length}
+                    onDelete={() => removeFolder(vm.runtime, name)}
+                    onDropItem={moveTo(name)}
+                    onRename={to => renameFolder(vm.runtime, name, to)}
+                    onSelect={() => {
+                        if (!closed.delete(name)) closed.add(name);
+                        setOpened(n => n + 1);
+                    }}
+                    onToggle={() => showAll(inside, !shown)}
+                />
+                {isClosed ? null : inside.map(item)}
+            </React.Fragment>
+        );
+    };
     const add = kind => {
         const p = viewRef.current ? viewRef.current.dropPoint() : [0, 0, 0];
         if (PREFABS[kind]) {
@@ -255,6 +326,10 @@ const SceneDock = ({vm, focus, view, onOpenCode, onOpenLibrary, onOpenLooks, vie
         setState({engineView: 'game', engineFocus: null});
         if (kind === 'paint') onOpenLooks();
     });
+    const openLibrary = where => () => {
+        setLibrarySprites(where);
+        onOpenLibrary();
+    };
     const draggable = kind => e => {
         e.dataTransfer.setData('text/x-cozier3d', kind);
         e.dataTransfer.effectAllowed = 'copy';
@@ -289,23 +364,33 @@ const SceneDock = ({vm, focus, view, onOpenCode, onOpenLibrary, onOpenLooks, vie
                             hint: PREFABS[k].scripts ? 'Comes with starter code' : '',
                             onClick: () => add(k),
                             drag: draggable(k)})),
+                        {title: '2D'},
+                        {label: 'Paint a sprite',
+                            icon: 'sprite',
+                            hint: 'Stands in the world like a paper cutout (2.5D)',
+                            onClick: () => addHudSprite(vm, 'paint').then(() => {
+                                makeFlat(vm.editingTarget);
+                                onOpenLooks();
+                            })},
+                        {label: 'Library', icon: 'library', onClick: openLibrary('world')},
                         {title: 'HUD (on top of the game)'},
                         {label: 'Text', icon: 'text', onClick: () => addHud('text')},
                         {label: 'Button', icon: 'button', onClick: () => addHud('button')},
                         {label: 'Bar', icon: 'bar', onClick: () => addHud('bar')},
                         {label: 'Paint one', icon: 'sprite', onClick: () => addHud('paint')},
-                        {label: 'Library', icon: 'library', onClick: onOpenLibrary},
+                        {label: 'Library', icon: 'library', onClick: openLibrary('screen')},
                         '-',
+                        {label: 'Folder', icon: 'folder', onClick: () => setNewFolder(addFolder('Folder'))},
                         {label: 'Import file…',
                             icon: 'open',
-                            hint: 'An object (.sprite3) or a 3D model (.glb, .gltf, .obj)',
+                            hint: 'An object (.sprite3) or a 3D model (.glb, .gltf, .obj, .fbx, .stl)',
                             onClick: () => fileRef.current.click()}
                     ]}
                 />
                 <input
                     ref={fileRef}
                     type="file"
-                    accept=".sprite3,.sprite2,.glb,.gltf,.obj"
+                    accept={`.sprite3,.sprite2,${ACCEPT}`}
                     multiple
                     hidden
                     onChange={e => {
@@ -314,7 +399,16 @@ const SceneDock = ({vm, focus, view, onOpenCode, onOpenLibrary, onOpenLooks, vie
                     }}
                 />
             </div>
-            <div className={styles.tree}>
+            <div
+                className={styles.tree}
+                onDragOver={e => {
+                    if (folders.length && Array.from(e.dataTransfer.types).includes(DRAGGED)) e.preventDefault();
+                }}
+                onDrop={e => {
+                    const id = e.dataTransfer.getData(DRAGGED);
+                    if (id) moveTo(null)(id);
+                }}
+            >
                 {stage ? (
                     <React.Fragment>
                         <TreeItem
@@ -336,7 +430,8 @@ const SceneDock = ({vm, focus, view, onOpenCode, onOpenLibrary, onOpenLooks, vie
                         />
                     </React.Fragment>
                 ) : null}
-                {objects.length ? <i className={styles.menuLine} /> : null}
+                {objects.length || folders.length ? <i className={styles.menuLine} /> : null}
+                {searching && filter ? null : folders.map(folder)}
                 {objects.map(item)}
                 {hud.length ? <i className={styles.menuLine} /> : null}
                 {hud.map(item)}
@@ -357,6 +452,7 @@ SceneDock.propTypes = {
 
 /* ---------- Inspector ---------- */
 
+const FACE_LABELS = {up: 'The camera, standing up', camera: 'The camera, fully', fixed: 'Where it points'};
 const HITBOX_LABELS = {box: 'Box', sphere: 'Ball', capsule: 'Capsule', cylinder: 'Cylinder'};
 
 /** A hitbox that wraps the object as it is now. */
@@ -384,6 +480,7 @@ const ObjectInspector = ({target}) => {
     const box = o.hitbox;
     const setBox = patch => set({hitbox: normalizeHitbox(Object.assign({}, box, patch))});
     const moving = o.body === 'dynamic' || o.body === 'character';
+    const flat = o.shape === 'sprite';
     return (
         <React.Fragment>
             <Section title="Transform">
@@ -445,14 +542,37 @@ const ObjectInspector = ({target}) => {
                 </Row>
             </Section>
             <Section title="Look">
-                {hasModel(o) ? null : (<Row label="Shape">
+                {hasModel(o) || flat ? null : (<Row label="Shape">
                     <Select
                         value={o.shape}
                         options={SHAPES.map(s => [s, SHAPE_LABELS[s]])}
                         onChange={v => set({shape: v})}
                     />
                 </Row>)}
-                {hasModel(o) ? null : (<Row label="Color">
+                {flat ? (
+                    <React.Fragment>
+                        <Row label="Faces">
+                            <Select
+                                value={o.face || 'up'}
+                                options={FACES.map(f => [f, FACE_LABELS[f]])}
+                                onChange={v => set({face: v})}
+                            />
+                        </Row>
+                        <Row label="Flip">
+                            <Toggle
+                                value={!!o.flip}
+                                onChange={v => set({flip: v})}
+                            />
+                        </Row>
+                        <Row label="Pixel art">
+                            <Toggle
+                                value={!!o.pixel}
+                                onChange={v => set({pixel: v})}
+                            />
+                        </Row>
+                    </React.Fragment>
+                ) : null}
+                {hasModel(o) || flat ? null : (<Row label="Color">
                     <input
                         className={styles.color}
                         type="color"
@@ -481,6 +601,18 @@ const ObjectInspector = ({target}) => {
                     />
                 </Row>
             </Section>
+            {hasModel(o) || flat ? null : (
+                <Section
+                    title="Texture"
+                    defaultOpen={!!o.tex}
+                >
+                    <TexturePanel
+                        tex={o.tex}
+                        onChange={tex => set({tex})}
+                        onError={print}
+                    />
+                </Section>
+            )}
             <Section title="Physics">
                 <Row
                     label="Body"
@@ -1010,7 +1142,12 @@ const Inspector = ({vm, focus, viewRef, onOpenLooks}) => {
         {label: 'Duplicate', key: 'Ctrl+D', onClick: () => vm.duplicateSprite(t.id)},
         {label: 'Export .sprite3', hint: 'With its code, sounds and model', onClick: () => exportObject(vm, t)}
     ] : [];
-    const remove = ['-', {label: 'Delete', key: 'Del', onClick: () => vm.deleteSprite(t.id)}];
+    const folderItems = t && !t.isStage && getFolders().length ? [
+        {title: 'Folder'},
+        ...getFolders().map(f => ({label: f, on: t.cozierFolder === f, onClick: () => putInFolder(t, f)})),
+        {label: '(none)', on: !t.cozierFolder, onClick: () => putInFolder(t, null)}
+    ] : [];
+    const remove = [...folderItems, '-', {label: 'Delete', key: 'Del', onClick: () => vm.deleteSprite(t.id)}];
     if (focus === 'camera') {
         title = 'Camera';
         body = (<CameraInspector
@@ -1029,14 +1166,15 @@ const Inspector = ({vm, focus, viewRef, onOpenLooks}) => {
             onClick: () => {
                 makeObject(t, false);
                 onOpenLooks();
-            }}, remove);
+            }}, ...remove);
         body = (<ObjectInspector
             key={t.id}
             target={t}
         />);
     } else {
         title = t.sprite.name;
-        items = shared.concat({label: 'Make it a 3D object', onClick: () => makeObject(t, true)}, remove);
+        items = shared.concat({label: 'Stand it in the world', hint: 'Like a paper cutout (2.5D)', onClick: () => makeFlat(t)},
+            {label: 'Make it a 3D object', onClick: () => makeObject(t, true)}, ...remove);
         body = (<HudInspector
             key={t.id}
             target={t}
@@ -1135,7 +1273,7 @@ const SceneView = ({vm, visible, viewRef}) => {
             const k = e.key.toLowerCase();
             const t = TOOLS.find(x => x.key.toLowerCase() === k);
             if (t) setTool(t.id);
-            else if (k === 'f' && viewRef.current) viewRef.current.focusSelected();
+            else if ((k === 'f' || k === '.') && viewRef.current) viewRef.current.focusSelected();
             else if (k === 'delete' && vm.editingTarget && !vm.editingTarget.isStage) {
                 vm.deleteSprite(vm.editingTarget.id);
             } else return;
@@ -1194,7 +1332,7 @@ const SceneView = ({vm, visible, viewRef}) => {
                         {label: 'Hitboxes', on: getShowHitboxes(), onClick: () => setShowHitboxes(!getShowHitboxes())},
                         '-',
                         {label: 'Focus', key: 'F', onClick: () => viewRef.current.focusSelected()},
-                        ...['perspective', 'top', 'front', 'side'].map(k => ({
+                        ...['perspective', 'top', 'front', 'right'].map(k => ({
                             label: `${k[0].toUpperCase()}${k.slice(1)}`,
                             onClick: () => viewRef.current.viewFrom(k)
                         }))
@@ -1213,7 +1351,7 @@ SceneView.propTypes = {
 
 /* ---------- Top bar and Output ---------- */
 
-const CenterBar = ({vm, view, onView, targetIsStage, isObject, onFullScreen}) => {
+const CenterBar = ({vm, view, onView, onFullScreen}) => {
     const [running, setRunning] = useState(false);
     useEffect(() => {
         const on = () => setRunning(true);
@@ -1229,20 +1367,13 @@ const CenterBar = ({vm, view, onView, targetIsStage, isObject, onFullScreen}) =>
     return (
         <div className={styles.head}>
             <div className={styles.views}>
-                {VIEWS.map(v => {
-                    // A 3D object's looks are its model
-                    const id = v.id === 1 && isObject ? 'model' : v.id;
-                    let label = v.label;
-                    if (v.id === 1 && targetIsStage) label = 'Backdrops';
-                    if (id === 'model') label = 'Model';
-                    return (
-                        <button
-                            key={v.id}
-                            className={classNames(styles.viewTab, {[styles.viewOn]: view === id})}
-                            onClick={() => onView(id)}
-                        >{label}</button>
-                    );
-                })}
+                {VIEWS.map(({id, label}) => (
+                    <button
+                        key={id}
+                        className={classNames(styles.viewTab, {[styles.viewOn]: view === id})}
+                        onClick={() => onView(id)}
+                    >{label}</button>
+                ))}
             </div>
             <div className={styles.runBar}>
                 <button
@@ -1266,10 +1397,8 @@ const CenterBar = ({vm, view, onView, targetIsStage, isObject, onFullScreen}) =>
 };
 
 CenterBar.propTypes = {
-    isObject: PropTypes.bool,
     onFullScreen: PropTypes.func,
     onView: PropTypes.func,
-    targetIsStage: PropTypes.bool,
     view: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
     vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
@@ -1401,15 +1530,19 @@ const useGameScreen = vm => {
 
 /* ---------- Engine ---------- */
 
-const Engine = ({vm, activeTabIndex, targetIsStage, onActivateTab, onOpenLibrary, onFullScreen}) => {
+const OWN_VIEWS = ['scene', 'game', 'model', 'animate'];
+const MODEL_VIEWS = ['model', 'animate'];
+/** Objects with a shape of their own, so not the 2D ones. */
+const isSolid = t => !!(t && t.cozier3d && !isFlat(t));
+
+const Engine = ({vm, activeTabIndex, onActivateTab, onOpenLibrary, onFullScreen}) => {
     useStore();
     const plus = usePlusState();
     const viewRef = useRef(null);
     const editing = vm.editingTarget;
-    const editingObject = editing && editing.cozier3d ? (editing.isOriginal ? editing : editing.sprite.clones[0]) : null;
+    const editingObject = isSolid(editing) ? (editing.isOriginal ? editing : editing.sprite.clones[0]) : null;
     let view = plus.engineView === undefined ? 'scene' : plus.engineView;
-    if (view === 'model' && !editingObject) view = 'scene';
-    const OWN_VIEWS = ['scene', 'game', 'model'];
+    if (MODEL_VIEWS.includes(view) && !editingObject) view = 'scene';
     const shownView = OWN_VIEWS.includes(view) ? view : activeTabIndex;
     const viewNow = useRef(view);
     viewNow.current = view;
@@ -1426,13 +1559,16 @@ const Engine = ({vm, activeTabIndex, targetIsStage, onActivateTab, onOpenLibrary
         const root = document.documentElement;
         root.classList.toggle('cozier-engine-scene', OWN_VIEWS.includes(view));
         root.classList.toggle('cozier-game-view', view === 'game');
-        root.classList.toggle('cozier-model-view', view === 'model');
+        // Animations, models and particles have settings of their own on the right
+        root.classList.toggle('cozier-model-view', MODEL_VIEWS.includes(view) || shownView === 3);
+        root.classList.toggle('cozier-sprites-view', shownView === 1);
         return () => {
             root.classList.remove('cozier-engine-scene');
             root.classList.remove('cozier-game-view');
             root.classList.remove('cozier-model-view');
+            root.classList.remove('cozier-sprites-view');
         };
-    }, [view]);
+    }, [view, shownView]);
 
     // Green flag shows the game; stop goes back to where you were
     useEffect(() => {
@@ -1455,6 +1591,17 @@ const Engine = ({vm, activeTabIndex, targetIsStage, onActivateTab, onOpenLibrary
     }, []);
 
     const showView = id => {
+        const all = vm.runtime.targets.filter(t => t.isOriginal);
+        const go = found => found && vm.setEditingTarget(found.id);
+        if (MODEL_VIEWS.includes(id) && !editingObject) {
+            const found = all.find(isSolid);
+            if (!found) {
+                addObject(vm, 'Model', {}).then(() => setState({engineView: id, engineFocus: null}));
+                return;
+            }
+            go(found);
+        }
+        if (id === 1 && !is2D(editing)) go(all.find(isFlat) || all.find(is2D));
         if (OWN_VIEWS.includes(id)) {
             setState({engineView: id});
         } else {
@@ -1479,8 +1626,6 @@ const Engine = ({vm, activeTabIndex, targetIsStage, onActivateTab, onOpenLibrary
                 onOpenLooks={() => showView(1)}
             />
             <CenterBar
-                isObject={!!editingObject}
-                targetIsStage={targetIsStage}
                 view={shownView}
                 vm={vm}
                 onFullScreen={onFullScreen}
@@ -1499,6 +1644,20 @@ const Engine = ({vm, activeTabIndex, targetIsStage, onActivateTab, onOpenLibrary
                 vm={vm}
                 onOpenLooks={() => showView(1)}
             />
+            {shownView === 1 ? (
+                <SpriteBar
+                    vm={vm}
+                    onOpenLibrary={onOpenLibrary}
+                />
+            ) : null}
+            {view === 'animate' && editingObject ? (
+                <AnimateView
+                    key={`animate-${editingObject.id}`}
+                    target={editingObject}
+                    vm={vm}
+                    onImport={file => importFile(vm, file).then(t => t && vm.setEditingTarget(t.id))}
+                />
+            ) : null}
             {view === 'model' && editingObject ? (
                 <ModelView
                     key={editingObject.id}
@@ -1514,15 +1673,12 @@ Engine.propTypes = {
     onActivateTab: PropTypes.func,
     onFullScreen: PropTypes.func,
     onOpenLibrary: PropTypes.func,
-    targetIsStage: PropTypes.bool,
     vm: PropTypes.object.isRequired // eslint-disable-line react/forbid-prop-types
 };
 
 export default connect(
     state => ({
-        activeTabIndex: state.scratchGui.editorTab.activeTabIndex,
-        targetIsStage: !!(state.scratchGui.targets.stage &&
-            state.scratchGui.targets.stage.id === state.scratchGui.targets.editingTarget)
+        activeTabIndex: state.scratchGui.editorTab.activeTabIndex
     }),
     dispatch => ({
         onActivateTab: tab => dispatch(activateTab(tab)),

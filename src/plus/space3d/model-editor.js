@@ -8,8 +8,10 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {TransformControls} from 'three/examples/jsm/controls/TransformControls.js';
 
+import Nav, {VIEWS} from './nav';
+import {applyTexture, onTextureLoad} from './textures';
 import {LIB} from './render';
-import {boxOfParts, buildPart, disposeModel, measure, meshGeometry, placePart} from './model';
+import {boxOfParts, buildPart, disposeModel, measure, meshGeometry} from './model';
 import {helpersOf, meshWith, mirrorAxes} from './modifiers';
 import {faceNormal} from './math';
 import {average, convertSelection, count, edgeOf, edgesOf, moveWeighted, point, pointsOf, softWeights} from './poly';
@@ -25,7 +27,7 @@ const GHOST = '#4cc3ff';
 
 const FOV = 45;
 const FLAT = 1.5; // a very long lens from far away: looks flat, and everything else keeps working
-const VIEWS = {top: [0, 1, 0.0001], front: [0, 0, 1], side: [1, 0, 0]};
+const PICTURE_WAY = {front: 'front', side: 'right'};
 const AXIS_NAMES = ['X', 'Y', 'Z'];
 const GRABS = {move: 'Move', rotate: 'Rotate', scale: 'Scale'};
 const unit = a => new THREE.Vector3().setComponent(a, 1);
@@ -33,15 +35,28 @@ const show = v => String(Math.round(v * 100) / 100);
 /** A typed number, or null while there isn't one yet. */
 const typedNumber = text => (text && Number.isFinite(Number(text)) ? Number(text) : null);
 
+/** The light in every view that shows a model on its own. */
+const addLights = scene => {
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x445066, 1.6));
+    const key = new THREE.DirectionalLight(0xffffff, 2);
+    key.position.set(300, 500, -400);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0x9fc4ff, 0.8);
+    rim.position.set(-400, 200, 300);
+    scene.add(rim);
+};
+
 class ModelEditor {
-    constructor (container, {onSelect, onChange, onPick, onLoop, onBox, onMesh}) {
+    constructor (container, {onSelect, onChange, onPick, onLoop, onBox, onMesh, onMenu, onToolEnd}) {
         this.container = container;
         this.onSelect = onSelect; // picked a part
-        this.onChange = onChange; // handles moved a part
+        this.onChange = onChange; // handles moved parts: {id: new settings}
         this.onPick = onPick; // clicked a point, edge or face
         this.onLoop = onLoop; // Alt+clicked an edge: wants the whole ring
         this.onBox = onBox; // dragged a box around some
         this.onMesh = onMesh; // handles or a live tool changed the mesh
+        this.onContext = onMenu; // right click
+        this.onToolEnd = onToolEnd; // a live tool finished or was cancelled
 
         this.renderer = new THREE.WebGLRenderer({antialias: true});
         this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -53,8 +68,8 @@ class ModelEditor {
             'border:1px dashed #ff9d2e;background:rgba(255,157,46,.08)';
         container.appendChild(this.frameBox);
         this.status = document.createElement('div');
-        this.status.style.cssText = 'position:absolute;left:8px;top:6px;pointer-events:none;' +
-            'font-size:11px;color:#dfe6f2;text-shadow:0 1px 2px #000';
+        this.status.style.cssText = 'position:absolute;left:44px;top:8px;pointer-events:none;' +
+            'font-size:11px;color:#dfe6f2;text-shadow:0 1px 2px #000;white-space:pre';
         container.appendChild(this.status);
         this.ring = document.createElement('div');
         this.ring.style.cssText = 'position:absolute;display:none;pointer-events:none;border-radius:50%;' +
@@ -63,13 +78,7 @@ class ModelEditor {
 
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color('#1b1f27');
-        this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445066, 1.6));
-        const key = new THREE.DirectionalLight(0xffffff, 2);
-        key.position.set(300, 500, 400);
-        this.scene.add(key);
-        const rim = new THREE.DirectionalLight(0x9fc4ff, 0.8);
-        rim.position.set(-400, 200, -300);
-        this.scene.add(rim);
+        addLights(this.scene);
 
         this.grid = new THREE.GridHelper(1000, 40, 0x56627a, 0x2f3644);
         this.scene.add(this.grid);
@@ -78,20 +87,26 @@ class ModelEditor {
         this.scene.add(axes);
 
         this.camera = new THREE.PerspectiveCamera(FOV, 1, 1, 20000);
-        this.camera.position.set(260, 220, 320);
+        this.camera.position.set(260, 200, -320);
         this.orbit = new OrbitControls(this.camera, this.canvas);
         this.orbit.enableDamping = true;
         this.orbit.dampingFactor = 0.14;
         this.orbit.screenSpacePanning = true;
+        this.nav = new Nav(container, this.camera, this.orbit, {
+            view: name => this.viewFrom(name),
+            frame: () => this.frame(),
+            flat: () => this.toggleFlat(),
+            moved: () => {
+                this.dirty = true;
+            }
+        });
 
         this.pictures = new THREE.Group(); // reference pictures
         this.scene.add(this.pictures);
         this.parts = new THREE.Group();
         this.scene.add(this.parts);
-        this.outline = new THREE.BoxHelper(undefined, 0x4cc3ff);
-        this.outline.material.depthTest = false;
-        this.outline.renderOrder = 10;
-        this.scene.add(this.outline);
+        this.outlines = new THREE.Group(); // a box around every picked part, the active one brightest
+        this.scene.add(this.outlines);
 
         this.gizmo = new TransformControls(this.camera, this.canvas);
         this.gizmo.setSize(0.85);
@@ -100,14 +115,15 @@ class ModelEditor {
         this.gizmo.addEventListener('dragging-changed', e => {
             this.orbit.enabled = !e.value;
             this.dragging = e.value;
+            if (e.value) this.rememberPicked();
             if (this.edit) {
                 if (e.value) this.startMeshDrag();
                 else this.endMeshDrag();
             } else if (!e.value && this.gizmo.object) {
-                this.writeBack(true);
+                this.writeBack();
             }
         });
-        this.gizmo.addEventListener('objectChange', () => (this.edit ? this.meshDrag() : this.writeBack(false)));
+        this.gizmo.addEventListener('objectChange', () => (this.edit ? this.meshDrag() : this.dragOthers()));
 
         this.dirty = true;
         const redraw = () => {
@@ -119,13 +135,15 @@ class ModelEditor {
             const way = this.camera.position.clone().sub(this.orbit.target)
                 .normalize();
             // Turned away from a flat view: back to normal
-            if (way.dot(new THREE.Vector3(...VIEWS[this.flat]).normalize()) < 0.9998) this.setFlat(null);
+            if (VIEWS[this.flat] && way.dot(new THREE.Vector3(...VIEWS[this.flat]).normalize()) < 0.9998) this.setFlat(null);
         });
         this.gizmo.addEventListener('change', redraw);
 
         this.snap = false;
         this.xray = false;
-        this.selected = null;
+        this.selected = null; // the active part
+        this.picked = []; // all picked parts, the active one last
+        this.wire = false;
         this.objects = new Map();
         this.model = null;
         this.edit = null; // {id, mode, picked}
@@ -146,9 +164,11 @@ class ModelEditor {
                 return;
             }
             this.down = {x: e.clientX, y: e.clientY, button: e.button, handle: !!this.gizmo.axis};
-            if (this.boxing && e.button === 0) {
+            const free = this.tool === 'select' && !e.altKey && !this.gizmo.axis;
+            if ((this.boxing || free) && e.button === 0 && e.target === this.canvas) {
                 e.stopImmediatePropagation();
                 this.down.box = true;
+                this.down.asked = this.boxing;
             }
         };
         this.onPointerMove = e => {
@@ -159,21 +179,29 @@ class ModelEditor {
         this.onPointerUp = e => {
             const d = this.down;
             this.down = null;
-            if (!d || d.button !== 0) return;
+            if (!d) return;
+            const still = Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 4;
+            if (d.button === 2 && still && e.target === this.canvas) {
+                this.onContext(e.clientX, e.clientY, this.edit ? null : this.pick(e.clientX, e.clientY));
+                return;
+            }
+            if (d.button !== 0 || (!d.box && e.target !== this.canvas)) return;
             if (d.box) {
                 this.boxing = false;
                 this.frameBox.style.display = 'none';
                 this.canvas.style.cursor = '';
-                this.onBox(this.pickBox(d.x, d.y, e.clientX, e.clientY), e.shiftKey);
-                return;
+                if (!still || d.asked) {
+                    this.onBox(this.pickBox(d.x, d.y, e.clientX, e.clientY), e.shiftKey);
+                    return;
+                }
             }
             if (this.dragging || d.handle) return;
-            if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return;
+            if (!still) return;
             if (this.edit && e.altKey) {
                 const hit = this.nearestEdge(e.clientX, e.clientY, 30);
                 if (hit) this.onLoop(hit.key, e.shiftKey);
             } else if (this.edit) this.onPick(this.pickElement(e.clientX, e.clientY), e.shiftKey);
-            else this.onSelect(this.pick(e.clientX, e.clientY));
+            else this.onSelect(this.pick(e.clientX, e.clientY), e.shiftKey);
         };
         this.onMenu = e => e.preventDefault();
         this.onWheel = e => {
@@ -198,6 +226,7 @@ class ModelEditor {
         window.addEventListener('pointerup', this.onPointerUp);
         this.canvas.addEventListener('contextmenu', this.onMenu);
 
+        this.offTextures = onTextureLoad(redraw);
         this.resizeObserver = new ResizeObserver(() => this.resize());
         this.resizeObserver.observe(container);
         this.resize();
@@ -223,9 +252,9 @@ class ModelEditor {
     /**
      * Show a model.
      * @param {object} model the model
-     * @param {?string} selected picked part id
+     * @param {string[]} picked ids of picked parts, the active one last
      */
-    setModel (model, selected) {
+    setModel (model, picked = this.picked) {
         if (this.dragging) return;
         this.model = model;
         this.clearOverlay();
@@ -234,7 +263,9 @@ class ModelEditor {
         this.objects.clear();
         const helpers = model ? helpersOf(model) : new Set();
         (model ? model.parts : []).forEach(part => {
-            const obj = buildPart(part, LIB, () => this.setModel(this.model, this.selected), model);
+            const obj = buildPart(part, LIB, () => this.setModel(this.model), model);
+            obj.visible = !part.hidden;
+            this.showWire(obj);
             if (helpers.has(part.id)) this.makeGhost(obj);
             this.parts.add(obj);
             this.objects.set(part.id, obj);
@@ -243,8 +274,23 @@ class ModelEditor {
         this.box = boxOfParts(this.parts);
         const bottom = this.box.min.y;
         this.grid.position.y = Number.isFinite(bottom) ? bottom - 0.2 : 0;
-        this.select(selected);
+        this.select(picked);
         this.dirty = true;
+    }
+
+    showWire (obj) {
+        obj.traverse(o => {
+            if (o.isMesh) {
+                [].concat(o.material).forEach(m => {
+                    m.wireframe = this.wire;
+                });
+            }
+        });
+    }
+
+    setWire (on) {
+        this.wire = on;
+        if (this.model) this.setModel(this.model);
     }
 
     /** A part that only cuts others: see-through, with its edges drawn. */
@@ -266,23 +312,67 @@ class ModelEditor {
         });
     }
 
-    select (id) {
-        this.selected = id || null;
-        const obj = id && this.objects.get(id);
+    select (ids) {
+        this.picked = ids.filter(id => this.objects.has(id));
+        this.selected = this.picked[this.picked.length - 1] || null;
+        const obj = this.selected && this.objects.get(this.selected);
+        this.outlines.children.slice().forEach(o => {
+            o.geometry.dispose();
+            o.material.dispose();
+            o.removeFromParent();
+        });
         if (this.edit) {
-            this.outline.visible = false;
             this.drawOverlay();
-        } else if (obj) {
-            this.gizmo.attach(obj);
-            this.gizmo.setSpace('local');
-            this.helper.visible = this.tool !== 'select';
-            this.outline.setFromObject(obj);
-            this.outline.visible = true;
         } else {
-            this.gizmo.detach();
-            this.outline.visible = false;
+            this.picked.forEach(id => {
+                const box = new THREE.BoxHelper(this.objects.get(id), id === this.selected ? 0xffa53a : 0xd9681d);
+                box.material.depthTest = false;
+                box.material.toneMapped = false;
+                box.renderOrder = 10;
+                box.raycast = () => {};
+                box.userData.id = id;
+                this.outlines.add(box);
+            });
+            if (obj && obj.visible) {
+                this.gizmo.attach(obj);
+                this.gizmo.setSpace('local');
+                this.helper.visible = this.tool !== 'select';
+            } else {
+                this.gizmo.detach();
+            }
         }
         this.dirty = true;
+    }
+
+    /** The boxes around picked parts, after they moved. */
+    outlineAll () {
+        this.outlines.children.forEach(box => box.setFromObject(this.objects.get(box.userData.id)));
+        this.dirty = true;
+    }
+
+    /** Where the picked parts are when a drag starts. */
+    rememberPicked () {
+        this.before = new Map(this.picked.map(id => {
+            const obj = this.objects.get(id);
+            obj.updateMatrix();
+            return [id, obj.matrix.clone()];
+        }));
+    }
+
+    /** The other picked parts do what the active one does. */
+    dragOthers () {
+        const lead = this.gizmo.object;
+        if (!lead || !this.before || !this.before.has(this.selected)) return;
+        lead.updateMatrix();
+        const by = lead.matrix.clone().multiply(this.before.get(this.selected).clone()
+            .invert());
+        this.before.forEach((m, id) => {
+            if (id === this.selected) return;
+            const obj = this.objects.get(id);
+            by.clone().multiply(m)
+                .decompose(obj.position, obj.quaternion, obj.scale);
+        });
+        this.outlineAll();
     }
 
     rayAt (clientX, clientY) {
@@ -294,7 +384,7 @@ class ModelEditor {
     }
 
     pick (clientX, clientY) {
-        const hits = this.rayAt(clientX, clientY).intersectObjects(this.parts.children, true);
+        const hits = this.rayAt(clientX, clientY).intersectObjects(this.parts.children.filter(o => o.visible), true);
         if (!hits.length) return null;
         let o = hits[0].object;
         while (o && o.userData.partId === undefined) o = o.parent;
@@ -309,7 +399,7 @@ class ModelEditor {
      */
     setEdit (edit) {
         this.edit = edit;
-        this.select(this.selected);
+        this.select(this.picked);
     }
 
     setXray (on) {
@@ -461,6 +551,7 @@ class ModelEditor {
         const ghost = obj.userData.helper;
         obj.geometry = meshGeometry(meshWith(Object.assign({}, part, {mesh}), this.model), part.smooth,
             ghost ? null : part.color);
+        if (part.tex && !ghost) applyTexture(obj, part.tex, [part.sx / 100, part.sy / 100, part.sz / 100]);
         this.drawOverlay(mesh, keepPivot);
     }
 
@@ -614,6 +705,18 @@ class ModelEditor {
     }
 
     pickBox (x0, y0, x1, y1) {
+        const inside = s => s.front && s.x >= Math.min(x0, x1) && s.x <= Math.max(x0, x1) &&
+            s.y >= Math.min(y0, y1) && s.y <= Math.max(y0, y1);
+        if (!this.edit) {
+            const found = [];
+            this.objects.forEach((o, id) => {
+                if (!o.visible) return;
+                const c = new THREE.Box3().setFromObject(o)
+                    .getCenter(new THREE.Vector3());
+                if (inside(this.project({matrixWorld: new THREE.Matrix4()}, c.toArray()))) found.push(id);
+            });
+            return found;
+        }
         const obj = this.editObject();
         const mesh = this.editMesh();
         if (!obj || !mesh) return new Set();
@@ -621,8 +724,7 @@ class ModelEditor {
         const points = new Set();
         for (let i = 0; i < count(mesh); i++) {
             const s = this.project(obj, point(mesh, i));
-            if (s.front && s.x >= Math.min(x0, x1) && s.x <= Math.max(x0, x1) && s.y >= Math.min(y0, y1) &&
-                s.y <= Math.max(y0, y1) && !this.covered(s.world)) points.add(i);
+            if (inside(s) && !this.covered(s.world)) points.add(i);
         }
         return convertSelection(mesh, points, this.edit.mode);
     }
@@ -658,6 +760,7 @@ class ModelEditor {
         this.say('');
         this.drawRing(null);
         l.done(keep ? l.result : null);
+        if (this.onToolEnd) this.onToolEnd();
         this.dirty = true;
     }
 
@@ -714,7 +817,7 @@ class ModelEditor {
                 let amount = ((this.pointer.x - l.from.x) * way[0]) + ((this.pointer.y - l.from.y) * way[1]);
                 if (this.snap && !tool.part) amount = round(amount, 5);
                 if (typed !== null) amount = typed / times;
-                const result = tool.apply(amount, l.steps);
+                const result = Object.assign(tool.apply(amount, l.steps), {amount, steps: l.steps});
                 this.edit = Object.assign({}, this.edit, {picked: result.picked});
                 this.preview(result.mesh);
                 this.say(`${tool.name} ${l.typed || show(amount * times)}${tool.part ? '%' : ''}${
@@ -739,8 +842,9 @@ class ModelEditor {
             done: tool.done,
             update: l => {
                 const hit = this.nearestEdge(this.pointer.x, this.pointer.y, 60);
-                const result = hit && tool.apply(hit.key, Math.abs(hit.t - 0.5) < 0.08 ? 0.5 :
-                    Math.max(0.02, Math.min(0.98, hit.t)), l.steps);
+                const at = hit && (Math.abs(hit.t - 0.5) < 0.08 ? 0.5 : Math.max(0.02, Math.min(0.98, hit.t)));
+                const result = hit && tool.apply(hit.key, at, l.steps);
+                if (result) Object.assign(result, {key: hit.key, at, steps: l.steps});
                 this.edit = result ? Object.assign({}, before, {picked: result.picked, mode: 'edge'}) : before;
                 this.preview(result ? result.mesh : this.editMesh());
                 this.say(`${tool.name}: ${hit ? 'click to cut' : 'point at an edge'} · wheel: ${tool.hint} (${l.steps})`);
@@ -758,6 +862,7 @@ class ModelEditor {
         const mesh = this.edit && this.editMesh();
         if (!obj || (this.edit && !(mesh && this.edit.picked.size))) return false;
         obj.updateWorldMatrix(true, false);
+        this.rememberPicked();
         const space = mesh ? obj.matrixWorld.clone() : new THREE.Matrix4();
         const back = space.clone().invert();
         const start = {position: obj.position.clone(), quaternion: obj.quaternion.clone(), scale: obj.scale.clone()};
@@ -837,7 +942,7 @@ class ModelEditor {
                     m.multiply(new THREE.Matrix4().compose(start.position, start.quaternion, start.scale))
                         .decompose(obj.position, obj.quaternion, obj.scale);
                 }
-                this.outline.setFromObject(obj);
+                this.dragLead(obj);
                 return true;
             },
             done: result => {
@@ -853,22 +958,44 @@ class ModelEditor {
                     obj.position.copy(start.position);
                     obj.quaternion.copy(start.quaternion);
                     obj.scale.copy(start.scale);
+                    this.dragLead(obj);
                 }
-                this.select(this.selected);
-                if (result) this.writeBack(true, true);
+                this.select(this.picked);
+                if (result) this.writeBack(true);
             }});
         return true;
     }
 
     /* ---------- Whole parts ---------- */
 
-    /** Handles moved a part: send its new transform (final = end of drag, exact = don't snap it again). */
-    writeBack (final, exact) {
-        const obj = this.gizmo.object;
-        if (!obj || obj.userData.partId === undefined) return;
+    dragLead (obj) {
+        obj.updateMatrix();
+        const by = obj.matrix.clone().multiply(this.before.get(this.selected).clone()
+            .invert());
+        this.before.forEach((m, id) => {
+            const o = this.objects.get(id);
+            if (o !== obj) {
+                by.clone().multiply(m)
+                    .decompose(o.position, o.quaternion, o.scale);
+            }
+        });
+        this.outlineAll();
+    }
+
+    /** Parts were moved: send their new places (exact = don't snap them again). */
+    writeBack (exact) {
+        const patches = {};
+        this.picked.forEach(id => {
+            patches[id] = this.placeOf(this.objects.get(id), exact || id !== this.selected);
+        });
+        this.outlineAll();
+        if (this.picked.length) this.onChange(patches);
+    }
+
+    placeOf (obj, exact) {
         const e = new THREE.Euler().setFromQuaternion(obj.quaternion, 'YXZ');
         const s = this.snap && !exact;
-        const patch = {
+        return {
             x: round(obj.position.x, s ? 5 : 0.1),
             y: round(obj.position.y, s ? 5 : 0.1),
             z: round(obj.position.z, s ? 5 : 0.1),
@@ -879,17 +1006,6 @@ class ModelEditor {
             sy: round(obj.scale.y * 100, s ? 5 : 0.1),
             sz: round(obj.scale.z * 100, s ? 5 : 0.1)
         };
-        this.outline.setFromObject(obj);
-        this.onChange(obj.userData.partId, patch, final);
-    }
-
-    /** Re-place one part without rebuilding (number fields). */
-    movePart (part) {
-        const obj = this.objects.get(part.id);
-        if (!obj) return;
-        placePart(obj, part);
-        if (part.id === this.selected && !this.edit) this.outline.setFromObject(obj);
-        this.dirty = true;
     }
 
     setTool (tool) {
@@ -919,7 +1035,8 @@ class ModelEditor {
             pointsOf(mesh, this.edit.mode, this.edit.picked).forEach(i =>
                 box.expandByPoint(new THREE.Vector3(...point(mesh, i)).applyMatrix4(obj.matrixWorld)));
         } else {
-            box.setFromObject((this.selected && this.objects.get(this.selected)) || this.parts);
+            this.picked.forEach(id => box.expandByObject(this.objects.get(id)));
+            if (box.isEmpty()) box.setFromObject(this.parts);
         }
         if (box.isEmpty()) return;
         const center = box.getCenter(new THREE.Vector3());
@@ -936,7 +1053,12 @@ class ModelEditor {
         return Math.tan(THREE.MathUtils.degToRad(FOV / 2)) / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     }
 
-    /** Flat pictures without perspective ('top', 'front', 'side'), or back to normal (null). */
+    /** Perspective on or off, from where you are. */
+    toggleFlat () {
+        this.setFlat(this.flat ? null : 'free');
+    }
+
+    /** Flat pictures without perspective ('top', 'front'...; 'free' stays where you are), or back to normal (null). */
     setFlat (view) {
         this.flat = view;
         const before = this.lens();
@@ -944,7 +1066,7 @@ class ModelEditor {
         this.camera.updateProjectionMatrix();
         const t = this.orbit.target;
         const d = this.camera.position.distanceTo(t) * this.lens() / before;
-        const way = view ? new THREE.Vector3(...VIEWS[view]) : this.camera.position.clone().sub(t);
+        const way = VIEWS[view] ? new THREE.Vector3(...VIEWS[view]) : this.camera.position.clone().sub(t);
         this.camera.position.copy(t).addScaledVector(way.normalize(), d);
         this.dirty = true;
     }
@@ -953,7 +1075,7 @@ class ModelEditor {
         this.setFlat(VIEWS[preset] ? preset : null);
         if (VIEWS[preset]) return;
         const t = this.orbit.target;
-        this.camera.position.copy(t).addScaledVector(new THREE.Vector3(0.55, 0.47, 0.68).normalize(),
+        this.camera.position.copy(t).addScaledVector(new THREE.Vector3(0.55, 0.42, -0.68).normalize(),
             this.camera.position.distanceTo(t));
         this.dirty = true;
     }
@@ -983,12 +1105,13 @@ class ModelEditor {
                     depthWrite: false,
                     toneMapped: false}));
             o.renderOrder = -1;
-            o.userData.way = new THREE.Vector3(...VIEWS[view]);
+            o.userData.way = new THREE.Vector3(...VIEWS[PICTURE_WAY[view]]);
             if (view === 'side') {
                 o.rotation.y = Math.PI / 2;
                 o.position.set(0, ref.y, -ref.x);
             } else {
-                o.position.set(ref.x, ref.y, 0);
+                o.rotation.y = Math.PI;
+                o.position.set(-ref.x, ref.y, 0);
             }
             this.pictures.add(o);
         });
@@ -1004,7 +1127,8 @@ class ModelEditor {
     exportable () {
         const group = new THREE.Group();
         const helpers = helpersOf(this.model);
-        this.model.parts.forEach(part => !helpers.has(part.id) && group.add(buildPart(part, LIB, null, this.model)));
+        this.model.parts.forEach(part => !helpers.has(part.id) && !part.hidden && group.add(buildPart(part, LIB, null, this.model)));
+        group.scale.setScalar(0.01); // a cube is 1 m in other programs
         return group;
     }
 
@@ -1013,6 +1137,7 @@ class ModelEditor {
         this.orbit.update();
         if (!this.dirty) return;
         this.dirty = false;
+        this.nav.draw();
         const way = this.camera.position.clone().sub(this.orbit.target);
         const d = way.length();
         this.camera.near = Math.max(1, d - 4000);
@@ -1022,20 +1147,25 @@ class ModelEditor {
             o.visible = way.dot(o.userData.way) > d * 0.5;
             o.material.depthTest = !this.xray;
             const axis = o.userData.way.x ? 'x' : 'z';
-            o.position[axis] = (this.box && !this.box.isEmpty() ? this.box.min[axis] : 0) - 2;
+            const empty = !this.box || this.box.isEmpty();
+            if (axis === 'x') o.position.x = (empty ? 0 : this.box.min.x) - 2;
+            else o.position.z = (empty ? 0 : this.box.max.z) + 2;
         });
         this.renderer.render(this.scene, this.camera);
     }
 
     dispose () {
         cancelAnimationFrame(this.raf);
+        this.offTextures();
+        this.nav.dispose();
         this.resizeObserver.disconnect();
         this.container.removeEventListener('pointerdown', this.onPointerDown, true);
         this.container.removeEventListener('wheel', this.onWheel, true);
         window.removeEventListener('pointermove', this.onPointerMove);
         window.removeEventListener('pointerup', this.onPointerUp);
         this.clearOverlay();
-        this.gizmo.detach();
+        this.edit = null;
+        this.select([]);
         this.gizmo.dispose();
         this.orbit.dispose();
         this.setPictures(null);
@@ -1046,4 +1176,5 @@ class ModelEditor {
     }
 }
 
+export {addLights};
 export default ModelEditor;

@@ -8,14 +8,22 @@ import {connect} from 'react-redux';
 
 import {chooseSpace} from '../space3d/state';
 import useSpace from '../space3d/use-space';
-import flatPreview from '../assets/spaces/2d.svg';
-import deepPreview from '../assets/spaces/3d.svg';
+import flatPreview from '../assets/spaces/2d.jpg';
+import deepPreview from '../assets/spaces/3d.jpg';
 import styles from '../plus.css';
 
 const SPACES = [
     {id: '2d', name: '2D', text: 'Sprites, costumes and backdrops', preview: flatPreview},
     {id: '3d', name: '3D', text: 'Objects, physics and a camera', preview: deepPreview}
 ];
+
+// Loaded when it's used
+const openShooter = (vm, untouched) => {
+    // eslint-disable-next-line no-alert
+    if (!untouched && !window.confirm('Replace this project with the first-person shooter? Anything not saved is lost.')) return;
+    import(/* webpackChunkName: "cozier-3d-example" */ '../space3d/example-fps')
+        .then(({makeShooter}) => makeShooter(vm));
+};
 
 const SpaceButton = ({className, vm, untouched}) => {
     const space = useSpace();
@@ -70,6 +78,16 @@ const SpaceButton = ({className, vm, untouched}) => {
                             <span className={styles.spaceText}>{text}</span>
                         </button>
                     ))}
+                    <button
+                        className={styles.spaceExample}
+                        onClick={() => {
+                            setOpen(false);
+                            openShooter(vm, untouched);
+                        }}
+                    >
+                        <span className={styles.spaceText}>{'Example'}</span>
+                        <span>{'First-person shooter'}</span>
+                    </button>
                 </div>
             ) : null}
         </div>

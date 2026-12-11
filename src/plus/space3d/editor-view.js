@@ -5,6 +5,7 @@
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {TransformControls} from 'three/examples/jsm/controls/TransformControls.js';
 
+import Nav, {VIEWS} from './nav';
 import {THREE, LAYER_EDITOR, addView, getWorldScene, pickWith} from './render';
 import {touch} from './state';
 import {setState} from '../store';
@@ -36,7 +37,6 @@ class EditorView {
         this.orbit.enableDamping = true;
         this.orbit.dampingFactor = 0.12;
         this.orbit.screenSpacePanning = true;
-        this.orbit.maxPolarAngle = Math.PI * 0.495;
         this.orbit.target.set(0, 40, 0);
 
         this.gizmo = new TransformControls(this.camera, this.canvas);
@@ -57,6 +57,12 @@ class EditorView {
         };
         this.orbit.addEventListener('change', redraw);
         this.gizmo.addEventListener('change', redraw);
+
+        this.nav = new Nav(container, this.camera, this.orbit, {
+            view: name => this.viewFrom(name),
+            frame: () => this.focusSelected(),
+            moved: redraw
+        });
 
         this.grid = new THREE.GridHelper(6000, 120, 0x7f8fa8, 0x7f8fa8);
         this.grid.material.transparent = true;
@@ -207,13 +213,8 @@ class EditorView {
         this.dirty = true;
         const t = this.orbit.target;
         const d = Math.max(600, this.camera.position.distanceTo(t));
-        const pos = {
-            top: [0, d, 0.01],
-            front: [0, d * 0.2, d],
-            side: [d, d * 0.2, 0],
-            perspective: [d * 0.55, d * 0.5, d * 0.68]
-        }[preset];
-        if (pos) this.camera.position.set(t.x + pos[0], t.y + pos[1], t.z + pos[2]);
+        const way = new THREE.Vector3(...(VIEWS[preset] || [0.55, 0.5, 0.68])).normalize();
+        this.camera.position.copy(t).addScaledVector(way, d);
     }
 
     /** Camera position and angles, for "set game camera from this view". */
@@ -246,10 +247,13 @@ class EditorView {
             if (this.gizmo.object) this.gizmo.detach();
             this.outline.visible = false;
         }
+        this.nav.draw();
+        this.world.lookFrom(this.camera);
         this.renderer.render(this.world.scene, this.camera);
     }
 
     dispose () {
+        this.nav.dispose();
         this.removeView();
         this.resizeObserver.disconnect();
         this.gizmo.detach();
