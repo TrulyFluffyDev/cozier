@@ -8,8 +8,14 @@
  * Animations live in the model: `model.anims = [{id, name, len, loop, keys: {partId: [key, ...]}}]` where a key is
  * `{t, r: [x, y, z] degrees, p: [x, y, z] units, s: [x, y, z] percent, e: easing to the next key}`.
  * The special part id `ROOT` moves the whole model. At rest everything is r 0, p 0, s 100.
+ *
+ * A model can also have bones (bones.js): `model.bones`, joints without a shape that parts follow or bend with. They
+ * have `joint` and `role` like parts, and animations move them in the same way. Any of them can have
+ * `limit = {x: [from, to], y, z}` degrees, and `reach = {n, bend, k}`: then the `n` bones above it bend so it gets
+ * to its own place in the model (IK).
  */
-import {add, apply, mul, rotation, scaled, sub} from './math';
+import {add, anglesOf, apply, inverse, length, mul, rotation, scale, scaled, sub} from './math';
+import {bendChain, turnBetween} from './ik';
 
 const ROOT = '_root';
 const REST = {r: [0, 0, 0], p: [0, 0, 0], s: [100, 100, 100]};
@@ -89,6 +95,27 @@ const mixPoses = (a, b, k) => {
 
 const jointOf = part => part.joint || {parent: '', x: part.x, y: part.y, z: part.z};
 
+/** Everything that can be moved: the bones, then the parts. */
+const jointsOf = model => (model.bones ? model.bones.concat(model.parts) : model.parts);
+
+/** A bone or part by its name, or by what it is ("Left hand" or "handL"). */
+const findJoint = (model, name) => {
+    const wanted = String(name).toLowerCase();
+    const all = jointsOf(model);
+    return all.find(p => p.name.toLowerCase() === wanted) ||
+        all.find(p => (p.role || '').toLowerCase() === wanted) || null;
+};
+
+const limited = (joint, pose) => {
+    if (!joint.limit) return pose;
+    return {r: pose.r.map((v, i) => {
+        const range = joint.limit['xyz'[i]];
+        return range ? Math.max(range[0], Math.min(range[1], v)) : v;
+    }),
+    p: pose.p,
+    s: pose.s};
+};
+
 /** The joint of the whole model: the middle of its feet. */
 const rootJoint = model => {
     const c = model.center || [0, 0, 0];
@@ -103,6 +130,65 @@ const localMove = (pose, pivot) => {
 /** How a pose moves the model as a whole. */
 const rootMove = (model, pose) => localMove(pose[ROOT] || REST, rootJoint(model));
 const compose = (a, b) => ({m: mul(a.m, b.m), t: add(apply(a.m, b.t), a.t)});
+const undo = a => {
+    const m = inverse(a.m);
+    return {m, t: scale(apply(m, a.t), -1)};
+};
+const moved = (move, [x, y, z]) => add(apply(move.m, [x, y, z]), move.t);
+const placeOf = joint => {
+    const {x, y, z} = jointOf(joint);
+    return [x, y, z];
+};
+
+/* ---------- Reaching ---------- */
+
+const WAYS = {forward: [0, 0, -1], back: [0, 0, 1], left: [-1, 0, 0], right: [1, 0, 0], up: [0, 1, 0], down: [0, -1, 0]};
+
+/** Knees go forward and elbows back. */
+const naturalBend = joint => {
+    if (/^(foot|shin|leg)/.test(joint.role || '')) return WAYS.forward;
+    return /^(hand|fore|arm)/.test(joint.role || '') ? WAYS.back : null;
+};
+
+/** The bones that bend for one that reaches, the top one first. */
+const chainOf = (model, joint) => {
+    const all = jointsOf(model);
+    const chain = [];
+    let id = jointOf(joint).parent;
+    while (id && chain.length < ((joint.reach && joint.reach.n) || 2)) {
+        const up = all.find(j => j.id === id); // eslint-disable-line no-loop-func
+        if (!up || up === joint || chain.includes(up)) break;
+        chain.unshift(up);
+        id = jointOf(up).parent;
+    }
+    return chain;
+};
+
+/** New moves for a bone that reaches and the ones above it: [[id, move]]. */
+const reachFor = (model, joint, moves, root) => {
+    const chain = chainOf(model, joint);
+    if (!chain.length) return [];
+    const at = placeOf(joint);
+    const own = moves.get(joint.id);
+    const points = chain.map(j => moved(moves.get(j.id), placeOf(j)));
+    const end = moved(moves.get(chain[chain.length - 1].id), at);
+    const k = joint.reach.k === undefined ? 1 : joint.reach.k / 100;
+    const target = add(end, scale(sub(moved(own, at), end), k));
+    const chosen = WAYS[joint.reach.bend];
+    const above = moves.get(jointOf(chain[0]).parent) || root;
+    const hint = chosen || naturalBend(joint);
+    const bent = bendChain(points.concat([end]), target, hint && apply(above.m, hint), !!chosen);
+    const solved = chain.map((j, i) => {
+        const next = points[i + 1] || end;
+        const before = sub(next, points[i]);
+        const after = sub(bent[i + 1], bent[i]);
+        const {m} = moves.get(j.id);
+        const turned = length(before) > 1e-6 ? mul(turnBetween(before, after), m) : m;
+        return [j.id, {m: turned, t: sub(bent[i], apply(turned, placeOf(j)))}];
+    });
+    // It doesn't come off when it can't get there
+    return solved.concat([[joint.id, {m: own.m, t: sub(bent[chain.length], apply(own.m, at))}]]);
+};
 
 /**
  * How each part moves away from its place in the model.
@@ -111,21 +197,128 @@ const compose = (a, b) => ({m: mul(a.m, b.m), t: add(apply(a.m, b.t), a.t)});
  * @return {Map<string, {m: number[], t: number[]}>} new place = m * old place + t, for every part
  */
 const movesOf = (model, pose) => {
-    const byId = new Map(model.parts.map(p => [p.id, p]));
-    const moves = new Map();
+    const joints = jointsOf(model);
+    const byId = new Map(joints.map(p => [p.id, p]));
     const root = rootMove(model, pose);
+    const solved = new Map();
+    let moves;
     const visit = (part, trail) => {
         if (moves.has(part.id)) return moves.get(part.id);
         const joint = jointOf(part);
         const parent = joint.parent && !trail.includes(joint.parent) ? byId.get(joint.parent) : null;
-        const above = parent ? visit(parent, trail.concat(part.id)) : root;
+        // What reaches stays at its place in the model, whatever the bones above it do
+        const above = parent && !part.reach ? visit(parent, trail.concat(part.id)) : root;
         const own = pose[part.id];
-        const move = own ? compose(above, localMove(own, [joint.x, joint.y, joint.z])) : above;
+        const move = solved.get(part.id) ||
+            (own ? compose(above, localMove(limited(part, own), [joint.x, joint.y, joint.z])) : above);
         moves.set(part.id, move);
         return move;
     };
-    model.parts.forEach(p => visit(p, []));
+    const run = () => {
+        moves = new Map();
+        joints.forEach(p => visit(p, []));
+    };
+    run();
+    joints.filter(j => j.reach).forEach(j => {
+        reachFor(model, j, moves, root).forEach(([id, move]) => solved.set(id, move));
+        run();
+    });
     return moves;
+};
+
+/** How what's above a bone or part is moved: its own pose comes on top of this. */
+const baseMove = (model, joint, pose, moves = movesOf(model, pose)) =>
+    (!joint.reach && moves.get(jointOf(joint).parent)) || rootMove(model, pose);
+
+/** The same turn written so it's closest to how it was before (so keys in between don't spin around). */
+const nearest = (turn, before) => {
+    const close = list => list.map((v, i) => v + (Math.round((before[i] - v) / 360) * 360));
+    const a = close(turn);
+    const b = close([180 - turn[0], turn[1] + 180, turn[2] + 180]);
+    const far = list => list.reduce((sum, v, i) => sum + Math.abs(v - before[i]), 0);
+    return (far(b) < far(a) ? b : a).map(v => Math.round(v * 10) / 10);
+};
+
+/**
+ * What a joint does by itself, from where it is and where what's above it is.
+ * @param {object} move how it's moved
+ * @param {object} above how what's above it is moved
+ * @param {number[]} at the joint's place
+ * @param {object} before its pose a moment earlier
+ * @return {{r: number[], p: number[], s: number[]}} its pose
+ */
+const ownPose = (move, above, at, before = REST) => {
+    const {m, t} = compose(undo(above), move);
+    const size = [0, 1, 2].map(i => Math.hypot(m[i], m[i + 3], m[i + 6]) || 1);
+    const turn = m.map((v, i) => v / size[i % 3]);
+    const p = sub(add(apply(m, at), t), at);
+    return {r: nearest(anglesOf(turn), before.r),
+        p: p.map(v => Math.round(v * 100) / 100),
+        s: size.map(v => (Math.abs(v - 1) < 0.005 ? 100 : Math.round(v * 1000) / 10))};
+};
+
+const numbersOf = k => k.r.concat(k.p.map(v => v * 4), k.s);
+const onLine = (first, last, between) => {
+    const [a, b] = [numbersOf(first), numbersOf(last)];
+    return between.every(k => {
+        const f = (k.t - first.t) / (last.t - first.t);
+        return numbersOf(k).every((v, n) => Math.abs(a[n] + ((b[n] - a[n]) * f) - v) < 0.6);
+    });
+};
+
+/** Leave out keys that lie on the line between the ones around them. */
+const thinKeys = keys => {
+    const out = [keys[0]];
+    let from = 0;
+    for (let i = 2; i < keys.length; i++) {
+        if (onLine(keys[from], keys[i], keys.slice(from + 1, i))) continue;
+        from = i - 1;
+        out.push(keys[from]);
+    }
+    if (keys.length > 1) out.push(keys[keys.length - 1]);
+    const still = out.every(k => numbersOf(k).every((v, n) => Math.abs(v - numbersOf(out[0])[n]) < 0.3));
+    return still ? [out[0]] : out;
+};
+
+/**
+ * Make an animation look the same after a bone started or stopped reaching.
+ * @param {object} anim the animation
+ * @param {object} from the model it was made for
+ * @param {object} to the model now
+ * @param {string[]} ids what gets new keys, the top ones first
+ * @return {object} the new animation
+ */
+const rebase = (anim, from, to, ids) => {
+    const above = new Set(ids);
+    ids.forEach(id => {
+        const joint = jointsOf(from).find(j => j.id === id);
+        if (joint) chainOf(from, Object.assign({}, joint, {reach: {n: 99}})).forEach(j => above.add(j.id));
+    });
+    if (!Array.from(above).some(id => anim.keys[id])) return anim;
+    const steps = Math.max(8, Math.min(60, Math.ceil(anim.len * 15)));
+    const times = Array.from({length: steps + 1}, (_, i) => Math.round(anim.len * i / steps * 1000) / 1000);
+    const made = {};
+    ids.forEach(id => {
+        made[id] = [];
+    });
+    const targets = jointsOf(to);
+    times.forEach(t => {
+        // The end of a loop is its start again, unless a key says otherwise
+        const pose = sample(anim, t);
+        const moves = movesOf(from, pose);
+        ids.forEach(id => {
+            const joint = targets.find(j => j.id === id);
+            const list = made[id];
+            list.push(Object.assign({t, e: 'linear'}, ownPose(moves.get(id), baseMove(to, joint, pose, moves),
+                placeOf(joint), list[list.length - 1])));
+        });
+    });
+    const keys = Object.assign({}, anim.keys);
+    ids.forEach(id => {
+        keys[id] = thinKeys(made[id]);
+        if (keys[id].length === 1 && keys[id][0].r.concat(keys[id][0].p).every(v => Math.abs(v) < 0.1)) delete keys[id];
+    });
+    return Object.assign({}, anim, {keys});
 };
 
 /* ---------- Joints ---------- */
@@ -421,23 +614,63 @@ const uniqueName = (anims, name) => {
 };
 
 /**
+ * The moves are made for arms that hang down. Arms of a model with bones often stick out to the sides: bring them down
+ * first, and everything below them turns along.
+ */
+const hangArms = (model, keys) => {
+    const down = new Map(); // bone id -> the turn it got
+    const still = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const visit = bone => {
+        if (down.has(bone.id)) return down.get(bone.id);
+        down.set(bone.id, still); // in case they hang from each other
+        const up = model.bones.find(b => b.id === bone.joint.parent);
+        const above = up ? visit(up) : still;
+        let turn = above;
+        if (/^arm/.test(bone.role || '')) {
+            const way = sub(bone.tip, placeOf(bone));
+            if (length(way) > 1e-6 && way[1] / length(way) > -0.9) turn = turnBetween(way, [0, -1, 0]);
+        }
+        down.set(bone.id, turn);
+        if (turn === still) return turn;
+        if (!keys[bone.id] && turn !== above) keys[bone.id] = [keyFrom([0])];
+        let before = REST.r;
+        (keys[bone.id] || []).forEach(key => {
+            const own = rotation(key.r[1], key.r[0], key.r[2]);
+            key.r = nearest(anglesOf(mul(mul(inverse(above), own), turn)), before);
+            before = key.r;
+        });
+        return turn;
+    };
+    (model.bones || []).forEach(visit);
+};
+
+/**
  * A ready-made move for this model. Distances follow its height (the moves are made for one 180 tall).
  * @param {object} model the model
  * @param {string} kind key of PRESETS
  * @return {object} the animation, ready to change
  */
 const makePreset = (model, kind) => {
+    const reaching = jointsOf(model).filter(b => b.reach);
+    if (reaching.length) {
+        // Made as if nothing reaches, then hands and feet get keys for where that brings them
+        const still = list => list && list.map(b => (b.reach ? Object.assign({}, b, {reach: null}) : b));
+        const plain = Object.assign({}, model, {bones: still(model.bones), parts: still(model.parts)});
+        return rebase(makePreset(plain, kind), plain, model, reaching.map(b => b.id));
+    }
     const preset = PRESETS[kind];
+    const joints = jointsOf(model);
     const k = preset.group === 'Character' ? Math.max(0.2, ((model.size && model.size[1]) || 180) / 180) : 1;
     const keys = {};
     Object.keys(preset.tracks).forEach(role => {
-        const id = role === ROOT ? ROOT : (model.parts.find(p => p.role === role) || {}).id;
+        const id = role === ROOT ? ROOT : (joints.find(p => p.role === role) || {}).id;
         if (!id) return;
         keys[id] = preset.tracks[role].map(keyFrom);
         keys[id].forEach(key => {
             key.p = key.p.map(v => Math.round(v * k * 10) / 10);
         });
     });
+    if (preset.group === 'Character') hangArms(model, keys);
     return {id: animId(), name: uniqueName(model.anims, kind), len: preset.len, loop: preset.loop, keys};
 };
 
@@ -484,10 +717,11 @@ const OTHER_SIDE = role => (/L$/.test(role) ? role.replace(/L$/, 'R') : role.rep
 
 /** The same pose with left and right swapped. */
 const mirrorPose = (model, pose) => {
+    const joints = jointsOf(model);
     const next = {};
     Object.keys(pose).forEach(id => {
-        const part = model.parts.find(p => p.id === id);
-        const twin = part && part.role && model.parts.find(p => p.role === OTHER_SIDE(part.role));
+        const part = joints.find(p => p.id === id);
+        const twin = part && part.role && joints.find(p => p.role === OTHER_SIDE(part.role));
         const k = pose[id];
         next[twin ? twin.id : id] = {r: [k.r[0], -k.r[1], -k.r[2]], p: [-k.p[0], k.p[1], k.p[2]], s: k.s.slice()};
     });
@@ -509,9 +743,10 @@ const retarget = (anim, from, to) => {
     const keys = {};
     const k = ((to.size && to.size[1]) || 100) / ((from.size && from.size[1]) || 100);
     Object.keys(anim.keys).forEach(id => {
-        const part = from.parts.find(p => p.id === id);
-        const twin = part && ((part.role && to.parts.find(p => p.role === part.role)) ||
-            to.parts.find(p => p.name.toLowerCase() === part.name.toLowerCase()));
+        const part = jointsOf(from).find(p => p.id === id);
+        const all = jointsOf(to);
+        const twin = part && ((part.role && all.find(p => p.role === part.role)) ||
+            all.find(p => p.name.toLowerCase() === part.name.toLowerCase()));
         const next = id === ROOT ? ROOT : twin && twin.id;
         if (!next) return;
         keys[next] = anim.keys[id].map(key => Object.assign({}, key, {p: key.p.map(v => Math.round(v * k * 10) / 10)}));
@@ -525,22 +760,31 @@ export {
     REST,
     ROLES,
     ROOT,
+    animId,
+    baseMove,
+    chainOf,
     changeKeys,
     connect,
     copyPose,
     emptyAnim,
     findAnim,
+    findJoint,
     guessRole,
     jointOf,
+    jointsOf,
     makePreset,
     mirrorPose,
     mixPoses,
     movesOf,
+    nearest,
+    ownPose,
+    rebase,
     retarget,
     rootJoint,
     rootMove,
     sample,
     setKey,
     stretch,
+    thinKeys,
     uniqueName
 };

@@ -16,11 +16,18 @@ import ModifierList from './modifier-list.jsx';
 import {AdjustPanel, ColorRow, MATERIAL_NAMES, Outliner, PlacePanel, SHAPE_NAMES, TexturePanel,
     tileFor} from './model-panels.jsx';
 import {NumberField, Row, Section, Select, Slider} from './fields.jsx';
-import {ACCEPT, copyPart, exportModel, hasModel, importModelFile, makePart, modelFromObject, toPoly} from './model';
+import {copyPart, exportModel, hasModel, makePart, modelFromObject, toPoly} from './model';
+import {ACCEPT, importModels, isModel} from './import-model';
+import {droppedFiles, hasFiles, pickedFiles} from './gather-files';
+import {addModels, sureAboutMany} from './place-models';
+import {uniqueName} from './rig';
 import {addModifier, halve, helpersOf, makeModifier} from './modifiers';
 import {bakePart, combineParts, joinParts, mirrorPart, splitPart} from './model-ops';
 import {BODY_PARTS, CHARACTERS, makeBodyPart, makeCharacter} from './characters';
 import {makeTexture, readPicture} from './textures';
+import {BoneList, BonePanel, BrushPanel, SkinPanel} from './rig-panels.jsx';
+import {RIGS, addBone, addRig, attachParts, followParts, mirrorBones, patchBones, removeBones, splitBone} from './bones';
+import {keepPaint} from './skin';
 import {bevelEdges} from './bevel';
 import * as poly from './poly';
 import * as tools from './poly-tools';
@@ -49,6 +56,8 @@ const ModelView = ({target}) => {
     const hostRef = useRef(null);
     const editorRef = useRef(null);
     const fileRef = useRef(null);
+    const folderRef = useRef(null);
+    const clickRef = useRef({}); // the last part clicked on, to notice double clicks
     const pictureRef = useRef(null);
     const pictureViewRef = useRef('front');
     const undoRef = useRef([]);
@@ -59,6 +68,8 @@ const ModelView = ({target}) => {
     const api = useRef({});
     const [sel, setSelState] = useState([]); // ids of picked parts, the active one last
     const [edit, setEditState] = useState(null); // {id, mode, picked} while editing a mesh
+    const [rig, setRig] = useState(null); // {picked, end, paint} in rig mode
+    const [brush, setBrush] = useState({mode: 'add', size: 40, strength: 60, mirror: true});
     const [tool, setTool] = useState('move');
     const [snap, setSnap] = useState(false);
     const [xray, setXray] = useState(false);
@@ -113,12 +124,18 @@ const ModelView = ({target}) => {
         const was = new Map(model.parts.map(p => [p.id, p]));
         draft.parts = next.parts.map(p => {
             const old = was.get(p.id);
+            if (!old || old.kind !== 'poly' || !old.skin || old.skin !== p.skin || old.mesh === p.mesh) return p;
+            const skin = keepPaint(old, p.mesh);
+            return skin === p.skin ? p : Object.assign({}, p, {skin});
+        }).map(p => {
+            const old = was.get(p.id);
             if (!old || !p.joint || p.joint !== old.joint) return p;
             const by = [p.x - old.x, p.y - old.y, p.z - old.z];
             if (!by.some(Boolean)) return p;
             return Object.assign({}, p, {joint: Object.assign({}, p.joint,
                 {x: p.joint.x + by[0], y: p.joint.y + by[1], z: p.joint.z + by[2]})});
         });
+        if (next.bones) draft.bones = followParts(next.bones, model.parts, draft.parts);
         o.model = draft;
         delete o.tex; // it's on the part now
         const editor = editorRef.current;
@@ -172,7 +189,21 @@ const ModelView = ({target}) => {
         });
     };
 
-    api.current = {commit, commitMesh, edit, model, patchParts, pick, sel, setEdit};
+    /** A part and everything in its group that shows, itself last. */
+    const groupOf = id => {
+        const {group} = model.parts.find(p => p.id === id) || {};
+        return model.parts.filter(p => group && p.group === group && p.id !== id && !p.hidden).map(p => p.id)
+            .concat(id);
+    };
+    api.current = {groupOf,
+        commit,
+        commitMesh,
+        edit,
+        model,
+        patchParts,
+        pick,
+        sel,
+        setEdit};
 
     /**
      * Do something with numbers you can still change afterwards.
@@ -198,9 +229,13 @@ const ModelView = ({target}) => {
         const editor = new ModelEditor(hostRef.current, {
             onSelect: (id, adding) => {
                 const {sel: before, pick: choose} = api.current;
-                const rest = before.filter(x => x !== id);
-                if (!adding) choose(id ? [id] : []);
-                else if (id) choose(before[before.length - 1] === id ? rest : rest.concat(id));
+                // A click takes the whole group, a double click the part itself
+                const again = clickRef.current.id === id && performance.now() - clickRef.current.at < 350;
+                clickRef.current = {id, at: performance.now()};
+                const ids = id && (again ? [id] : api.current.groupOf(id));
+                const rest = ids ? before.filter(x => !ids.includes(x)) : [];
+                if (!adding) choose(ids || []);
+                else if (ids) choose(before.includes(id) ? rest : rest.concat(ids));
             },
             onChange: patches => api.current.patchParts(patches),
             onPick: (key, adding) => {
@@ -223,10 +258,18 @@ const ModelView = ({target}) => {
             },
             onBox: (found, adding) => {
                 if (api.current.edit) withPicked(found, adding);
-                else api.current.pick(adding ? Array.from(new Set(api.current.sel.concat(found))) : found);
+                else {
+                    const all = [].concat(...found.map(api.current.groupOf));
+                    api.current.pick(Array.from(new Set(adding ? api.current.sel.concat(all) : all)));
+                }
             },
             onMesh: next => api.current.commitMesh(next, api.current.edit.picked),
-            onMenu: (x, y, id) => api.current.openMenu(x, y, id)
+            onMenu: (x, y, id) => api.current.openMenu(x, y, id),
+            onRig: {pick: (id, end, adding) => api.current.pickBone(id, end, adding),
+                change: next => api.current.commit(next),
+                paint: (id, w) => api.current.patchParts({[id]:
+                    {skin: Object.assign({}, api.current.model.parts.find(p => p.id === id).skin, {w})}}),
+                note: setNote}
         });
         editorRef.current = editor;
         const first = model.parts.length === 1 ? [model.parts[0].id] : [];
@@ -251,12 +294,70 @@ const ModelView = ({target}) => {
         e.soft = soft;
     }, [soft]);
     tell(e => e.setPictures(o.refs), [target.id, o.refs]);
+    tell(e => e.setRig(rig && {picked: rig.picked, end: rig.end, brush: rig.paint ? brush : null}), [target.id, rig, brush, model]);
+    useEffect(() => () => setRig(null), [target.id]);
 
     useEffect(() => {
         if (!note) return;
         const id = setTimeout(() => setNote(''), 4000);
         return () => clearTimeout(id);
     }, [note]);
+
+    /* ---------- Rig mode: bones ---------- */
+
+    const bones = model.bones || [];
+    const pickedBones = rig ? rig.picked.filter(id => bones.some(b => b.id === id)) : [];
+    const bone = bones.find(b => b.id === pickedBones[pickedBones.length - 1]) || null;
+    const pickBone = (id, end, adding) => {
+        if (!rig) return;
+        let picked = id ? [id] : [];
+        if (adding) picked = pickedBones.filter(x => x !== id).concat(pickedBones.includes(id) || !id ? [] : id);
+        setRig(Object.assign({}, rig, {picked, end: end || 'body'}));
+    };
+    Object.assign(api.current, {pickBone, commit, model, patchParts});
+    const openRig = () => {
+        setEdit(null);
+        setTool('move');
+        setRig({picked: [], end: 'body', paint: false});
+    };
+    /** Save changed bones, and pick these. */
+    const commitRig = (next, picked = pickedBones, end = 'body') => batch(() => {
+        commit(next);
+        setRig(Object.assign({}, rig, {picked, end}));
+    });
+    const extrudeBone = () => {
+        const made = addBone(model, bone && bone.id);
+        commitRig(made.model, [made.id], 'tip');
+        if (bone) setTimeout(() => editorRef.current && editorRef.current.startGrab('move'), 0);
+    };
+    const makeRig = (kind, more) => {
+        try {
+            const made = addRig(model, kind, kind === 'chain' ? sel : [], more);
+            commitRig(made.model, []);
+        } catch (e) {
+            setNote(e.message);
+        }
+    };
+    const toMesh = id => {
+        try {
+            return Object.assign({}, model, {parts: model.parts.map(p => (p.id === id && p.kind === 'shape' ? toPoly(p) : p))});
+        } catch (e) {
+            setNote(e.message);
+            return model;
+        }
+    };
+    const boneItems = [
+        {label: bone ? 'Add from the end' : 'Add bone', key: 'E', onClick: extrudeBone},
+        {label: 'Cut in two', onClick: () => commitRig(splitBone(model, bone.id, 2)), disabled: !bone},
+        {label: 'Symmetrize', hint: 'Copy to the other side, with its settings', onClick: () => commitRig(mirrorBones(model, pickedBones)), disabled: !bone},
+        '-',
+        {label: 'Delete', key: 'X', onClick: () => commitRig(removeBones(model, pickedBones), []), disabled: !bone},
+        {label: 'Remove all bones', onClick: () => commitRig(removeBones(model, bones.map(b => b.id)), []), disabled: !bones.length}
+    ];
+    const rigItems = [
+        {title: 'Fits itself to the model'},
+        ...Object.keys(RIGS).map(k => ({label: RIGS[k][0], icon: k === 'person' ? 'person' : 'bone', onClick: () => makeRig(k)}))
+    ];
 
     /* ---------- Object Mode: whole parts ---------- */
 
@@ -290,6 +391,7 @@ const ModelView = ({target}) => {
         else withParts(model.parts.concat(made.parts), {ids: []});
         setTimeout(() => editorRef.current && editorRef.current.frame(), 0);
     };
+    const groupNames = () => Array.from(new Set(model.parts.map(p => p.group).filter(Boolean))).map(name => ({name}));
     const duplicate = () => {
         if (edit) {
             if (edit.mode !== 'face' || !edit.picked.size) {
@@ -300,10 +402,40 @@ const ModelView = ({target}) => {
             commitMesh(r.mesh, r.faces);
         } else {
             if (!picks.length) return;
-            const copies = picks.map(p => copyPart(p, {name: `${p.name} copy`}));
+            // A copied group is a group of its own. One part out of a group stays in it
+            const names = groupNames();
+            const renamed = new Map();
+            names.slice().forEach(({name}) => {
+                if (model.parts.some(p => p.group === name && !sel.includes(p.id))) return;
+                renamed.set(name, uniqueName(names, name));
+                names.push({name: renamed.get(name)});
+            });
+            const copies = picks.map(p => copyPart(p, Object.assign({name: `${p.name} copy`},
+                renamed.has(p.group) ? {group: renamed.get(p.group)} : null)));
             withParts(model.parts.concat(copies), {ids: copies.map(p => p.id)});
         }
         editorRef.current.startGrab('move');
+    };
+    const group = () => {
+        if (picks.length < 2) {
+            setNote('Pick two or more parts to group (Shift+click).');
+            return;
+        }
+        const name = uniqueName(groupNames(), 'Group');
+        eachPicked(() => ({group: name}));
+    };
+    const ungroup = () => {
+        const names = new Set(picks.map(p => p.group).filter(Boolean));
+        if (!names.size) return;
+        withParts(model.parts.map(p => {
+            if (!names.has(p.group)) return p;
+            const {group: was, ...rest} = p; // eslint-disable-line no-unused-vars
+            return rest;
+        }));
+    };
+    const renameGroup = (from, to) => {
+        const name = uniqueName(groupNames().filter(g => g.name !== from), to);
+        withParts(model.parts.map(p => (p.group === from ? Object.assign({}, p, {group: name}) : p)));
     };
     const symmetrize = () => {
         const made = picks.map(p => mirrorPart(p, model));
@@ -641,23 +773,27 @@ const ModelView = ({target}) => {
     };
 
     const importFiles = async files => {
-        for (const file of files) {
-            setNote(`Importing ${file.name}…`);
-            try {
-                const p = await importModelFile(file);
+        if (!files.length) return;
+        setNote('Importing…');
+        try {
+            const found = await importModels(files, sureAboutMany);
+            if (found.models.length && editorRef.current) {
                 const {commit: save, model: m} = api.current;
-                save(Object.assign({}, m, {parts: m.parts.concat(p)}), {ids: [p.id]});
-                print(`Imported ${file.name}`);
-                setNote('');
-            } catch (e) {
-                setNote(`Couldn't import ${file.name}: ${e.message || e}`);
+                const {model: next, ids} = addModels(m, found);
+                setEdit(null);
+                save(next, {ids});
+                print(`Imported ${found.models.map(x => x.name).join(', ')}`);
             }
+            found.notes.forEach(print);
+            setNote(found.notes[0] || '');
+        } catch (e) {
+            setNote(`Couldn't import: ${e.message || e}`);
         }
         setTimeout(() => editorRef.current && editorRef.current.frame(), 80);
     };
     const exportFile = async format => {
         try {
-            downloadBlob(`${target.sprite.name}.${format}`, await exportModel(editorRef.current.exportable(), format));
+            downloadBlob(`${target.sprite.name}.${format}`, await exportModel(editorRef.current.exportable(), format, model));
         } catch (e) {
             setNote(`Couldn't export: ${e.message || e}`);
         }
@@ -665,11 +801,16 @@ const ModelView = ({target}) => {
 
     const setTexture = tex => eachPicked(() => ({tex}));
     const onDrop = async e => {
-        const files = Array.from(e.dataTransfer.files);
-        if (!files.length) return;
+        if (!hasFiles(e.dataTransfer)) return;
         e.preventDefault();
         const id = editorRef.current.pick(e.clientX, e.clientY) || (part && part.id);
-        const picture = files.find(isPicture);
+        const files = await droppedFiles(e.dataTransfer);
+        // With a model in it, the pictures are that model's
+        if (files.some(f => isModel(f.path) || /\.zip$/i.test(f.path)) || files.some(f => f.path.includes('/'))) {
+            importFiles(files);
+            return;
+        }
+        const picture = files.map(f => f.file).find(isPicture);
         if (picture && id) {
             const {src, small} = await readPicture(picture);
             if (api.current.model.parts.find(x => x.id === id).kind === 'mesh') {
@@ -678,8 +819,6 @@ const ModelView = ({target}) => {
                 api.current.patchParts({[id]: {tex: makeTexture({kind: 'picture', src, pixel: small, fit: 'stretch'})}}, {ids: [id]});
             }
         }
-        const models = files.filter(f => !isPicture(f));
-        if (models.length) importFiles(models);
     };
 
     /* ---------- Menus ---------- */
@@ -693,7 +832,8 @@ const ModelView = ({target}) => {
         {title: 'Body parts'},
         ...Object.keys(BODY_PARTS).map(k => ({label: k, icon: 'capsule', onClick: () => addParts(makeBodyPart(k))})),
         '-',
-        {label: 'Import…', icon: 'open', onClick: () => fileRef.current.click()}
+        {label: 'Import file…', icon: 'open', onClick: () => fileRef.current.click()},
+        {label: 'Import folder…', icon: 'folder', onClick: () => folderRef.current.click()}
     ];
     const none = !picks.length;
     const few = picks.length < 2;
@@ -705,6 +845,8 @@ const ModelView = ({target}) => {
         '-',
         {label: 'Duplicate', key: 'Shift+D', onClick: duplicate, disabled: none},
         {label: 'Symmetrize', hint: 'Copy to the other side. "Left arm" becomes "Right arm".', onClick: symmetrize, disabled: none},
+        {label: 'Group', key: 'Ctrl+G', onClick: group, disabled: few},
+        {label: 'Ungroup', key: 'Ctrl+Shift+G', onClick: ungroup, disabled: !picks.some(p => p.group)},
         {label: 'Join', key: 'Ctrl+J', onClick: () => mergeParts(joinParts), disabled: few},
         '-',
         {label: 'Union', hint: 'Melt the picked parts into one', onClick: () => boolean('join'), disabled: few},
@@ -783,9 +925,9 @@ const ModelView = ({target}) => {
     const popAt = kind => setPopup(Object.assign({kind}, mouseRef.current));
     const popupItems = {add: addItems,
         delete: deleteItems,
-        context: mesh ? meshItems[edit.mode] : objectItems};
+        context: rig ? boneItems : mesh ? meshItems[edit.mode] : objectItems}; // eslint-disable-line no-nested-ternary
     api.current.openMenu = (x, y, id) => {
-        if (id && !sel.includes(id)) pick([id]);
+        if (id && !sel.includes(id)) pick(groupOf(id));
         setPopup({x, y, kind: 'context'});
     };
 
@@ -798,6 +940,20 @@ const ModelView = ({target}) => {
         const code = e.code.replace(/^Key/, '').toLowerCase(); // with Alt, some keyboards type other letters
         const ctrl = e.ctrlKey || e.metaKey;
         if (editor.live) return () => editor.liveKey(key);
+        if (rig && !ctrl && !e.altKey && !e.shiftKey) {
+            const own = {tab: () => setRig(null),
+                e: extrudeBone,
+                x: () => bone && commitRig(removeBones(model, pickedBones), []),
+                delete: () => bone && commitRig(removeBones(model, pickedBones), []),
+                p: () => setRig(Object.assign({}, rig, {paint: !rig.paint})),
+                a: () => setRig(Object.assign({}, rig, {picked: bones.map(b => b.id)})),
+                escape: () => setRig(Object.assign({}, rig, {picked: []})),
+                f: () => editor.frame()}[key];
+            if (own) return own;
+            if (['b', 'h', 'i', 'k', 'o', 'n', '1', '2', '3'].includes(key)) return null;
+        } else if (rig && !(ctrl && ['z', 'y'].includes(key)) && !(e.altKey && code === 'z')) {
+            return ctrl && key === 'd' ? () => {} : null;
+        }
         if (VIEW_KEYS[e.code]) return () => editor.viewFrom(VIEW_KEYS[e.code][ctrl ? 1 : 0]);
         if (e.code === 'Numpad5') return () => editor.toggleFlat();
         if (ctrl) {
@@ -806,6 +962,7 @@ const ModelView = ({target}) => {
                 'j': mesh ? null : () => mergeParts(joinParts),
                 'a': mesh ? null : bake,
                 'd': duplicate,
+                'g': mesh ? null : e.shiftKey ? ungroup : group, // eslint-disable-line no-nested-ternary
                 'i': selecting.invert,
                 'b': mesh ? () => bevel(true) : null,
                 'r': mesh ? loopCut : null,
@@ -879,9 +1036,10 @@ const ModelView = ({target}) => {
         return () => window.removeEventListener('keydown', listen, true);
     }, []);
 
-    const textTool = (label, title, onClick, disabled) => (
+    const textTool = (label, title, onClick, disabled, on) => (
         <button
-            className={styles.textTool}
+            key={label}
+            className={classNames(styles.textTool, {[styles.toolOn]: on})}
             disabled={disabled}
             title={title}
             onClick={onClick}
@@ -923,29 +1081,40 @@ const ModelView = ({target}) => {
             <div className={styles.modelBar}>
                 <select
                     className={styles.modeSelect}
-                    title="Object Mode: whole parts. Edit Mode: points, edges and faces. (Tab)"
-                    value={edit ? 'edit' : 'object'}
+                    title="Object Mode: whole parts. Edit Mode: points, edges and faces (Tab). Rig Mode: bones"
+                    value={rig ? 'rig' : edit ? 'edit' : 'object'} // eslint-disable-line no-nested-ternary
                     onChange={e => {
+                        const mode = e.target.value;
                         e.target.blur();
-                        toggleEdit();
+                        if (mode === 'rig') {
+                            openRig();
+                            return;
+                        }
+                        setRig(null);
+                        if ((mode === 'edit') !== !!edit) toggleEdit();
                     }}
                 >
                     <option value="object">{'Object Mode'}</option>
                     <option value="edit">{'Edit Mode'}</option>
+                    <option value="rig">{'Rig Mode'}</option>
                 </select>
                 {mesh ? MODES.map(([id, label, key, icon]) =>
                     iconTool(icon, `${label} select (${key})`, edit.mode === id, () => setMode(id))) : null}
                 <span className={styles.sep} />
                 {menu('View', viewItems)}
-                {menu('Select', selectItems)}
-                {mesh ? [['Mesh', 'mesh'], ['Vertex', 'vertex'], ['Edge', 'edge'], ['Face', 'face']]
+                {rig ? null : menu('Select', selectItems)}
+                {rig ? [menu('Ready-made', rigItems), menu('Bone', boneItems)] : null}
+                {rig && bones.length ? textTool('Paint', 'Paint how much the picked bone bends the model (P)',
+                    () => setRig(Object.assign({}, rig, {paint: !rig.paint})), false, rig.paint) : null}
+                {rig ? null : mesh ? [ // eslint-disable-line no-nested-ternary
+                    ['Mesh', 'mesh'], ['Vertex', 'vertex'], ['Edge', 'edge'], ['Face', 'face']]
                     .map(([label, k]) => menu(label, meshItems[k])) : [menu('Add', addItems, true), menu('Object', objectItems)]}
                 <span className={styles.grow} />
                 {note ? <span className={styles.busy}>{note}</span> : null}
                 {iconTool('magnet', 'Snap (5 units, 15°)', snap, () => setSnap(!snap))}
-                {iconTool('soft', 'Proportional editing: nearby points come along (O). The wheel changes how far.', soft,
+                {rig ? null : iconTool('soft', 'Proportional editing: nearby points come along (O). The wheel changes how far.', soft,
                     () => setSoft(!soft))}
-                {iconTool('mirror', 'Symmetry: model one side, the other follows', !!(symmetry && symmetry.on),
+                {rig ? null : iconTool('mirror', 'Symmetry: model one side, the other follows', !!(symmetry && symmetry.on),
                     toggleSymmetry, !part)}
                 <span className={styles.sep} />
                 {iconTool('xray', 'X-ray (Alt+Z)', xray, () => setXray(!xray))}
@@ -954,13 +1123,23 @@ const ModelView = ({target}) => {
                 {iconTool('undo', 'Undo (Ctrl+Z)', false, undo, !undoRef.current.length)}
                 {iconTool('redo', 'Redo (Ctrl+Shift+Z)', false, redo, !redoRef.current.length)}
                 <span className={styles.sep} />
-                {textTool('Import', 'Add a 3D file: .glb, .gltf, .obj, .fbx or .stl (or drop it here)', () => fileRef.current.click())}
+                <Menu
+                    className={styles.textTool}
+                    label="Import"
+                    title="Add a 3D model (or drop it here)"
+                    items={[
+                        {label: 'File…', hint: '.glb, .gltf, .fbx, .obj, .stl or .zip', onClick: () => fileRef.current.click()},
+                        {label: 'Folder…',
+                            hint: 'The model with its textures, animations, sounds and credits',
+                            onClick: () => folderRef.current.click()}
+                    ]}
+                />
                 <Menu
                     className={styles.textTool}
                     label="Export"
                     title="Save this model as a file"
                     items={[
-                        {label: '.glb', hint: 'For Blender, game engines and Cozier. Keeps colors and textures.', onClick: () => exportFile('glb')},
+                        {label: '.glb', hint: 'For Blender, game engines and Cozier. Keeps colors, textures, bones and animations.', onClick: () => exportFile('glb')},
                         {label: '.obj', onClick: () => exportFile('obj')},
                         {label: '.stl', hint: 'For 3D printing', onClick: () => exportFile('stl')}
                     ]}
@@ -968,11 +1147,21 @@ const ModelView = ({target}) => {
                 <input
                     ref={fileRef}
                     type="file"
-                    accept={ACCEPT}
+                    accept={`${ACCEPT},.mtl,.bin,image/*`}
                     multiple
                     hidden
                     onChange={e => {
-                        importFiles(Array.from(e.target.files));
+                        importFiles(pickedFiles(e.target.files));
+                        e.target.value = '';
+                    }}
+                />
+                <input
+                    ref={folderRef}
+                    type="file"
+                    webkitdirectory=""
+                    hidden
+                    onChange={e => {
+                        importFiles(pickedFiles(e.target.files));
                         e.target.value = '';
                     }}
                 />
@@ -1020,14 +1209,58 @@ const ModelView = ({target}) => {
                         />
                     ) : null}
                 </div>
-                <div className={styles.partProps}>
+                {rig ? (
+                    <div className={styles.partProps}>
+                        {bones.length ? (
+                            <BoneList
+                                bones={bones}
+                                picked={pickedBones}
+                                onPick={pickBone}
+                                onRename={(id, name) => commitRig(patchBones(model, {[id]: {name}}))}
+                            />
+                        ) : null}
+                        <div className={styles.propBody}>
+                            {bones.length ? null : (
+                                <div className={styles.rigStart}>
+                                    {rigItems.slice(1).map(item => textTool(item.label, 'Add these bones, sized to fit', item.onClick))}
+                                    {textTool('One bone', 'Start with one and build on (E)', extrudeBone)}
+                                </div>
+                            )}
+                            {rig.paint ? (
+                                <BrushPanel
+                                    brush={brush}
+                                    onChange={setBrush}
+                                />
+                            ) : null}
+                            {bone && !rig.paint ? (
+                                <BonePanel
+                                    bone={bone}
+                                    model={model}
+                                    onChange={next => commitRig(next)}
+                                />
+                            ) : null}
+                            <SkinPanel
+                                model={model}
+                                toMesh={toMesh}
+                                onAttach={() => commitRig(attachParts(model, model.parts.map(p => p.id)))}
+                                onChange={next => commitRig(next)}
+                            />
+                        </div>
+                    </div>
+                ) : null}
+                <div
+                    className={styles.partProps}
+                    hidden={!!rig}
+                >
                     <Outliner
                         ghosts={helpersOf(model)}
                         parts={model.parts}
                         picked={sel}
                         onEdit={toggleEdit}
-                        onPatch={(id, patch) => patchParts({[id]: patch})}
-                        onPick={(id, adding) => pick(adding ? sel.filter(x => x !== id).concat(sel.includes(id) ? [] : id) : [id])}
+                        onPatch={(ids, patch) => patchParts(Object.assign({}, ...ids.map(id => ({[id]: patch}))))}
+                        onPick={(ids, adding) => pick(adding ? sel.filter(x => !ids.includes(x))
+                            .concat(ids.every(id => sel.includes(id)) ? [] : ids) : ids)}
+                        onRenameGroup={renameGroup}
                     />
                     <div className={styles.propTabs}>
                         {PROPERTY_TABS.map(([id, label]) => (
@@ -1040,6 +1273,11 @@ const ModelView = ({target}) => {
                     </div>
                     <div className={styles.propBody}>
                         {part ? null : <div className={styles.quiet}>{'Nothing picked'}</div>}
+                        {!part && model.credit ? (
+                            <Section title="Credits">
+                                <div className={styles.credit}>{model.credit}</div>
+                            </Section>
+                        ) : null}
                         {part && tab === 'item' ? (
                             <React.Fragment>
                                 {middle ? (

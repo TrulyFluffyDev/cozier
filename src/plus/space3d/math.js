@@ -52,6 +52,19 @@ const scaled = (m, sx, sy, sz) => [
     m[6] * sx, m[7] * sy, m[8] * sz
 ];
 
+/** [tilt, direction, roll] in degrees of a turn made by `rotation`. */
+const anglesOf = m => [Math.asin(Math.max(-1, Math.min(1, -m[5]))), -Math.atan2(m[2], m[8]), -Math.atan2(m[3], m[4])]
+    .map(v => v * 180 / Math.PI);
+
+const inverse = m => {
+    const c = [(m[4] * m[8]) - (m[5] * m[7]), (m[5] * m[6]) - (m[3] * m[8]), (m[3] * m[7]) - (m[4] * m[6])];
+    const d = (m[0] * c[0]) + (m[1] * c[1]) + (m[2] * c[2]);
+    if (Math.abs(d) < 1e-12) return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    return [c[0], (m[2] * m[7]) - (m[1] * m[8]), (m[1] * m[5]) - (m[2] * m[4]),
+        c[1], (m[0] * m[8]) - (m[2] * m[6]), (m[2] * m[3]) - (m[0] * m[5]),
+        c[2], (m[1] * m[6]) - (m[0] * m[7]), (m[0] * m[4]) - (m[1] * m[3])].map(v => v / d);
+};
+
 /* ---------- Polygons ---------- */
 
 /** Which way a face points (counter-clockwise corners face you). */
@@ -103,4 +116,4 @@ const triangulate = (v, f, n) => {
     return out;
 };
 
-export {add, apply, cross, dot, faceNormal, length, mul, normalize, rad, rotation, scale, scaled, sub, triangulate};
+export {anglesOf, inverse, add, apply, cross, dot, faceNormal, length, mul, normalize, rad, rotation, scale, scaled, sub, triangulate};

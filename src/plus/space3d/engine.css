@@ -6,13 +6,30 @@
 :global(html.cozier-engine) [class*="gui_editor-wrapper_"] {
     display: grid;
     grid-template-columns: var(--engine-left, 11rem) minmax(0, 1fr) var(--engine-right, 14.5rem);
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
     grid-template-areas:
         "left head right"
         "left main right"
-        "left bottom right";
+        "left bottom right"
+        "pack pack pack";
     gap: 0;
     min-width: 0;
+}
+
+/* Never taller than the window, whatever is in the panels */
+:global(html.cozier-engine) [class*="gui_body-wrapper_"] {
+    flex: 1 1 0;
+    min-height: 0;
+}
+
+:global(html.cozier-engine) [class*="gui_flex-wrapper_"] {
+    height: 100%;
+    min-height: 0;
+}
+
+:global(html.cozier-engine) [class*="gui_editor-wrapper_"] {
+    height: 100%;
+    min-height: 0;
 }
 
 :global(html.cozier-engine) [class*="gui_editor-wrapper_"] > [class*="gui_tabs_"] {
@@ -21,9 +38,40 @@
     min-height: 0;
 }
 
-:global(html.cozier-engine) [class*="gui_tabs_"] > [class*="react-tabs_react-tabs__tab-list_"],
-:global(html.cozier-engine) [class*="gui_editor-wrapper_"] > [class*="backpack_"] {
+:global(html.cozier-engine) [class*="gui_tabs_"] > [class*="react-tabs_react-tabs__tab-list_"] {
     display: none !important;
+}
+
+:global(html.cozier-engine) [class*="gui_editor-wrapper_"] > [class*="backpack_"] {
+    grid-area: pack;
+    min-width: 0;
+}
+
+:global(html.cozier-engine) [class*="backpack_backpack-header_"] {
+    height: 1.375rem;
+    margin: 0;
+    padding: 0 0.5rem;
+    border: 0;
+    border-top: 1px solid var(--ui-black-transparent);
+    border-radius: 0 !important;
+    background: var(--ui-primary);
+    font-size: 0.75rem;
+    line-height: 1.3125rem;
+    text-align: start;
+    transition: none;
+}
+
+:global(html.cozier-engine) [class*="backpack_backpack-list_"] {
+    border: 0;
+    border-top: 1px solid var(--ui-black-transparent);
+    background: var(--ui-primary);
+}
+
+.pack-drop {
+    grid-row: 1 / 4;
+    grid-column: 1 / -1;
+    visibility: hidden;
+    pointer-events: none;
 }
 
 :global(html.cozier-engine) [class*="gui_tabs_"] > [class*="react-tabs__tab-panel--selected"] {
@@ -234,6 +282,14 @@
 
 .quiet {
     opacity: 0.6;
+}
+
+.credit {
+    max-height: 14rem;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    user-select: text;
 }
 
 .text-tool {
@@ -1026,7 +1082,8 @@
     grid-template-areas:
         "left head head"
         "left main main"
-        "left bottom bottom";
+        "left bottom bottom"
+        "pack pack pack";
 }
 
 :global(html.cozier-model-view) .right,
@@ -1099,6 +1156,10 @@
     border-left: 1px solid var(--ui-black-transparent);
 }
 
+.part-props[hidden] {
+    display: none;
+}
+
 .outliner {
     flex: 0 1 auto;
     min-height: 4rem;
@@ -1110,6 +1171,28 @@
 .outliner .item {
     gap: 0.125rem;
     padding: 0 0.125rem;
+}
+
+.outliner .item-inside {
+    padding-left: 0.875rem;
+}
+
+.item-tag {
+    padding: 0 0.25rem;
+    font-size: 0.625rem;
+    opacity: 0.7;
+}
+
+.rig-start {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.125rem;
+    padding: 0.5rem;
+}
+
+.rig-start button {
+    text-align: start;
 }
 
 .prop-tabs {

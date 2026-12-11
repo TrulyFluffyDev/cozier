@@ -230,6 +230,18 @@ const setPicker = fn => {
 
 const pick = (x, y) => pickAtMouse(x, y);
 
+/**
+ * Between the screen (stage coordinates) and the world. The renderer fills in the last two:
+ * `at` is where the mouse points at an object's depth, `screen` where an object is on the screen.
+ */
+const pointer = {pick, at: () => null, screen: () => null};
+const setPointer = (at, screen) => Object.assign(pointer, {at, screen});
+
+let linkTarget = () => {}; // in-world.js: lets ordinary Scratch code move objects
+const setLinker = fn => {
+    linkTarget = fn;
+};
+
 /** Change world settings (shallow, camera merged). */
 const updateWorld = patch => {
     const camera = patch.camera ? Object.assign({}, world.camera, patch.camera) : world.camera;
@@ -271,6 +283,7 @@ const getShowHitboxes = () => showHitboxes;
 
 /** Objects are drawn in the world, so their costume doesn't show on the 2D stage as well. */
 const showIn2D = target => {
+    linkTarget(target);
     if (target.renderer && target.drawableID !== null) {
         target.renderer.updateDrawableVisible(target.drawableID, target.visible);
         if (vmRef) vmRef.runtime.requestRedraw();
@@ -288,8 +301,14 @@ const FLAT = {shape: 'sprite', face: 'up', body: 'none', sx: 100, sy: 100, sz: 1
 
 /** Stand a 2D sprite in the world (2.5D). */
 const makeFlat = target => {
-    target.cozier3d = normalizeObject(Object.assign({}, FLAT));
+    const {x, y, size, direction} = target;
+    // Where it was on the screen, but not under the floor
+    const bounds = !target.cozier3d && target.renderer ? target.getBounds() : null;
+    const half = bounds ? Math.max(0, y - bounds.bottom) : 50;
+    target.cozier3d = normalizeObject(Object.assign({}, FLAT,
+        target.cozier2d ? null : {x, y: Math.max(y, Math.round(half)), sx: size, sy: size, sz: size}));
     showIn2D(target);
+    if (direction !== 90) target.setDirection(direction);
     setSelected(target.id);
     refreshPalette();
     notify();
@@ -477,7 +496,10 @@ const install = vm => {
     // Importing a sprite that was exported from the 3D editor makes it an object again
     const addSprite = vm.addSprite;
     vm.addSprite = function (...args) {
+        const kept = runtime.extensionStorage;
         return addSprite.apply(this, args).then(result => {
+            // The VM replaces the project's storage with the one of the sprite file
+            runtime.extensionStorage = kept;
             const target = vm.editingTarget;
             const stored = target && target.extensionStorage && target.extensionStorage[KEY];
             const nextIsFlat = librarySprites === 'world';
@@ -798,6 +820,9 @@ export {
     print,
     clearLog,
     setPicker,
+    setPointer,
+    setLinker,
+    pointer,
     pick,
     rt,
     is3DObject,

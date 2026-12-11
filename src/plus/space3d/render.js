@@ -6,15 +6,16 @@
 import * as THREE from 'three';
 
 import {
-    findObject, fx, getShowHitboxes, getVm, getSpace, getWorld, isPlaying, objectTargets, rt, setPicker
+    findObject, fx, getShowHitboxes, getVm, getSpace, getWorld, isPlaying, objectTargets, rt, setPicker, setPointer
 } from './state';
 import {frameTime} from './physics';
 import HitLines from './hit-lines';
-import {applyPose, buildModel, disposeModel, hasModel} from './model';
+import {applyPose, boxOfParts, buildModel, disposeModel, hasModel} from './model';
 import {applyTexture, textureKey} from './textures';
 import {buildFlat, faceCamera, flatKey, isFlat} from './flat';
 import {placeAt, poseOf as animPoseOf} from './animator';
 import {rotation} from './math';
+import {applyEffects, clearEffects, effectsKey} from './effects';
 import {EYES} from './hits';
 
 const LAYER_EDITOR = 1;
@@ -145,6 +146,7 @@ const lookKey = (t, o) => {
 };
 
 const disposeLook = obj => {
+    clearEffects(obj);
     if (!obj.isMesh) {
         disposeModel(obj);
         return;
@@ -282,7 +284,7 @@ class World {
             if (!entry) {
                 const mesh = buildLook(t, o);
                 this.scene.add(mesh);
-                entry = {mesh, look, sig: ''};
+                entry = {mesh, look, sig: '', fx: ''};
                 this.meshes.set(t, entry);
                 changed = true;
             } else if (entry.look !== look) {
@@ -298,6 +300,7 @@ class World {
                 entry.mesh = mesh;
                 entry.look = look;
                 entry.sig = '';
+                entry.fx = '';
             }
             const m = entry.mesh;
             // Animations change the parts every frame, without building anything again
@@ -309,9 +312,16 @@ class World {
                 entry.posed = !!moving;
                 changed = true;
             }
+            const effects = effectsKey(t);
+            if (entry.fx !== effects) {
+                applyEffects(m, t);
+                entry.fx = effects;
+                changed = true;
+            }
+            const gone = t.effects.ghost >= 100;
             const q = poseOf(t);
             const sig = `${q.join()},${o.sx},${o.sy},${o.sz},${t.visible},${o.shadow},${
-                o.face},${o.flip}`;
+                o.face},${o.flip},${gone}`;
             if (sig === entry.sig) return;
             entry.sig = sig;
             changed = true;
@@ -320,11 +330,11 @@ class World {
             m.scale.set(Math.max(0.0001, o.sx / 100), Math.max(0.0001, o.sy / 100), Math.max(0.0001, o.sz / 100));
             m.visible = t.visible && o.opacity > 0;
             if (m.isMesh) {
-                m.castShadow = o.shadow && o.material !== 'glass' && o.material !== 'glow';
+                m.castShadow = o.shadow && !gone && o.material !== 'glass' && o.material !== 'glow';
                 m.receiveShadow = true;
             } else {
                 m.traverse(c => {
-                    if (c.isMesh) c.castShadow = !!o.shadow;
+                    if (c.isMesh) c.castShadow = !!o.shadow && !gone;
                 });
             }
         });
@@ -406,6 +416,18 @@ class GameView {
             const w = vm.runtime.stageWidth || 480;
             const h = vm.runtime.stageHeight || 360;
             return pickWith(this.camera, sx / (w / 2), sy / (h / 2), world.meshList());
+        });
+        setPointer((sx, sy, o) => {
+            const ray = new THREE.Raycaster();
+            ray.setFromCamera(new THREE.Vector2(sx / ((vm.runtime.stageWidth || 480) / 2),
+                sy / ((vm.runtime.stageHeight || 360) / 2)), this.camera);
+            const p = new THREE.Vector3();
+            const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -o.z);
+            return ray.ray.intersectPlane(plane, p) ? [p.x, p.y] : null;
+        }, o => {
+            const p = new THREE.Vector3(o.x, o.y, o.z).project(this.camera);
+            if (p.z > 1) return null; // behind the camera
+            return [p.x * (vm.runtime.stageWidth || 480) / 2, p.y * (vm.runtime.stageHeight || 360) / 2];
         });
         // Clicking a 3D object runs its "when this sprite clicked" scripts
         this.onMouseDown = e => {
@@ -629,6 +651,36 @@ const applySpace = () => {
     if (!is3d && game) game.detach();
 };
 
+/** A small picture of an object, for the backpack. */
+const pictureOf = target => {
+    const entry = getSpace() === '3d' && target.cozier3d && world.meshes.get(target);
+    if (!entry) return null;
+    const box = boxOfParts(entry.mesh);
+    if (box.isEmpty()) return null;
+    const scene = new THREE.Scene();
+    const sun = new THREE.DirectionalLight(0xffffff, 2.5);
+    sun.position.set(-1, 2, 1.5);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 2), sun);
+    const ball = box.getBoundingSphere(new THREE.Sphere());
+    const camera = new THREE.PerspectiveCamera(30, 1, ball.radius / 10, ball.radius * 10);
+    const way = target.cozier3d.shape === 'sprite' ? new THREE.Vector3(0, 0, 1).applyQuaternion(entry.mesh.quaternion) :
+        new THREE.Vector3(-0.6, 0.45, -1).applyQuaternion(entry.mesh.quaternion);
+    camera.position.copy(ball.center).addScaledVector(way.normalize(), ball.radius * 4);
+    camera.lookAt(ball.center);
+    const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true, preserveDrawingBuffer: true});
+    try {
+        renderer.setSize(192, 192, false);
+        scene.add(entry.mesh);
+        renderer.render(scene, camera);
+        return renderer.domElement.toDataURL('image/png');
+    } finally {
+        world.scene.add(entry.mesh);
+        entry.sig = ''; // draws the views again
+        renderer.dispose();
+        renderer.forceContextLoss();
+    }
+};
+
 /**
  * Start the 3D renderer (idempotent).
  * @param {VirtualMachine} vm the VM
@@ -639,6 +691,7 @@ const start = (vm, subscribe) => {
     vmRef = vm;
     world = new World();
     game = new GameView(vm);
+    vm.cozierPictureOf = pictureOf;
     applySpace();
     subscribe(applySpace);
     vm.runtime.on('PROJECT_LOADED', applySpace);

@@ -21,11 +21,17 @@ import ModelView from './model-view.jsx';
 import AnimateView from './animate-view.jsx';
 import SpriteBar, {is2D, isFlat} from './sprite-bar.jsx';
 import {TexturePanel} from './model-panels.jsx';
-import {ACCEPT, hasModel, importModelFile} from './model';
+import {hasModel} from './model';
+import {ACCEPT, FORMATS} from './import-model';
+import {droppedFiles, hasFiles, pickedFiles} from './gather-files';
+import {importFiles} from './place-models';
 import {FACES} from './flat';
 import {colliderOf} from './collide';
 import {PINS, editHud, isPinned, pinTo} from './hud';
 import downloadBlob from '../../lib/download-blob';
+import DragConstants from '../../lib/drag-constants';
+import DropAreaHOC from '../../lib/drop-area-hoc.jsx';
+import {fetchSprite} from '../../lib/backpack-api';
 import {
     BODIES, CAMERA_MODES, HITBOX_SHAPES, MATERIALS, PREFABS, SHAPES, addFolder, addHudSprite, addObject, addPrefab,
     clearLog, getFolders, getLog, getShowHitboxes, getSpace, getVersion, getWorld, isPlaying, makeFlat, makeObject,
@@ -43,32 +49,6 @@ import styles from './engine.css';
 /** Save one object (scripts, sounds and its 3D data) as a .sprite3 file. */
 const exportObject = (vm, target) => vm.exportSprite(target.id)
     .then(blob => downloadBlob(`${target.sprite.name}.sprite3`, blob));
-
-/**
- * Bring in a file: a .sprite3 (an object or a HUD sprite) or a 3D model (.glb, .gltf, .obj, .fbx, .stl) as a new object.
- * @param {VirtualMachine} vm the VM
- * @param {File} file the file
- * @return {Promise} done
- */
-const importFile = async (vm, file) => {
-    const ext = file.name.split('.').pop()
-        .toLowerCase();
-    try {
-        if (ext === 'sprite3' || ext === 'sprite2') {
-            await vm.addSprite(await file.arrayBuffer());
-            print(`Imported ${file.name}`);
-            return;
-        }
-        const part = await importModelFile(file);
-        const target = await addObject(vm, part.name, {y: 50});
-        target.cozier3d.model = {rev: 1, parts: [part], size: [100, 100, 100], center: [0, 0, 0]};
-        touch();
-        print(`Imported ${file.name}. Open Model to change it.`);
-        return target;
-    } catch (e) {
-        print(`Couldn't import ${file.name}: ${e.message || e}`);
-    }
-};
 
 const useStore = () => {
     const [, set] = useState(0);
@@ -127,7 +107,13 @@ const round = v => Math.round(v * 100) / 100;
 
 /* ---------- Scene tree ---------- */
 
-const DRAGGED = 'text/x-cozier-item'; // a sprite dragged to a folder
+const DRAGGED = 'text/x-cozier-item'; // a sprite dragged to a folder or the backpack
+const PackDrop = DropAreaHOC([DragConstants.BACKPACK_SPRITE])(({containerRef}) => (
+    <div
+        className={styles.packDrop}
+        ref={containerRef}
+    />
+));
 
 const TreeItem = ({icon, name, selected, visible, onSelect, onRename, onToggle, onCode, onDelete,
     hasCode, inside, dragId, onDropItem, startNamed}) => {
@@ -251,6 +237,7 @@ const SceneDock = ({vm, focus, view, onOpenCode, onOpenLibrary, onOpenLooks, vie
     const [newFolder, setNewFolder] = useState(null);
     const [, setOpened] = useState(0);
     const fileRef = useRef(null);
+    const folderRef = useRef(null);
     const stage = vm.runtime.getTargetForStage();
     const editing = vm.editingTarget;
     const sprites = vm.runtime.targets.filter(t => t.isOriginal && !t.isStage);
@@ -383,18 +370,32 @@ const SceneDock = ({vm, focus, view, onOpenCode, onOpenLibrary, onOpenLooks, vie
                         {label: 'Folder', icon: 'folder', onClick: () => setNewFolder(addFolder('Folder'))},
                         {label: 'Import file…',
                             icon: 'open',
-                            hint: 'An object (.sprite3) or a 3D model (.glb, .gltf, .obj, .fbx, .stl)',
-                            onClick: () => fileRef.current.click()}
+                            hint: `An object (.sprite3) or a 3D model (${FORMATS.map(f => `.${f}`).join(', ')}, .zip)`,
+                            onClick: () => fileRef.current.click()},
+                        {label: 'Import folder…',
+                            icon: 'folder',
+                            hint: '3D models with their textures, animations, sounds and credits',
+                            onClick: () => folderRef.current.click()}
                     ]}
                 />
                 <input
                     ref={fileRef}
                     type="file"
-                    accept={`.sprite3,.sprite2,${ACCEPT}`}
+                    accept={`.sprite3,.sprite2,${ACCEPT},.mtl,.bin,image/*`}
                     multiple
                     hidden
                     onChange={e => {
-                        Array.from(e.target.files).forEach(file => importFile(vm, file));
+                        importFiles(vm, pickedFiles(e.target.files));
+                        e.target.value = '';
+                    }}
+                />
+                <input
+                    ref={folderRef}
+                    type="file"
+                    webkitdirectory=""
+                    hidden
+                    onChange={e => {
+                        importFiles(vm, pickedFiles(e.target.files));
                         e.target.value = '';
                     }}
                 />
@@ -402,9 +403,15 @@ const SceneDock = ({vm, focus, view, onOpenCode, onOpenLibrary, onOpenLooks, vie
             <div
                 className={styles.tree}
                 onDragOver={e => {
-                    if (folders.length && Array.from(e.dataTransfer.types).includes(DRAGGED)) e.preventDefault();
+                    if (hasFiles(e.dataTransfer) ||
+                        (folders.length && Array.from(e.dataTransfer.types).includes(DRAGGED))) e.preventDefault();
                 }}
                 onDrop={e => {
+                    if (hasFiles(e.dataTransfer)) {
+                        e.preventDefault();
+                        droppedFiles(e.dataTransfer).then(files => importFiles(vm, files));
+                        return;
+                    }
                     const id = e.dataTransfer.getData(DRAGGED);
                     if (id) moveTo(null)(id);
                 }}
@@ -1285,6 +1292,12 @@ const SceneView = ({vm, visible, viewRef}) => {
     }, [visible, over]);
 
     const onDrop = e => {
+        if (hasFiles(e.dataTransfer) && viewRef.current) {
+            e.preventDefault();
+            const at = viewRef.current.dropPoint(e.clientX, e.clientY);
+            droppedFiles(e.dataTransfer).then(files => importFiles(vm, files, at));
+            return;
+        }
         const kind = e.dataTransfer.getData('text/x-cozier3d');
         if (!kind || !viewRef.current) return;
         e.preventDefault();
@@ -1303,7 +1316,7 @@ const SceneView = ({vm, visible, viewRef}) => {
         <div
             className={classNames(styles.scene, {[styles.hidden]: !visible})}
             onDragOver={e => {
-                if (Array.from(e.dataTransfer.types).includes('text/x-cozier3d')) e.preventDefault();
+                if (hasFiles(e.dataTransfer) || Array.from(e.dataTransfer.types).includes('text/x-cozier3d')) e.preventDefault();
             }}
             onDrop={onDrop}
             onMouseEnter={() => setOver(true)}
@@ -1609,9 +1622,34 @@ const Engine = ({vm, activeTabIndex, onActivateTab, onOpenLibrary, onFullScreen}
             onActivateTab(id);
         }
     };
+    useEffect(() => {
+        // Things dragged from the list onto the backpack
+        const id = e => e.dataTransfer && Array.from(e.dataTransfer.types).includes(DRAGGED) &&
+            e.target.closest && e.target.closest('[class*="backpack_backpack-container_"]');
+        const onOver = e => id(e) && e.preventDefault();
+        const onDrop = e => {
+            if (!id(e)) return;
+            e.preventDefault();
+            const target = vm.runtime.getTargetById(e.dataTransfer.getData(DRAGGED));
+            if (!target) return;
+            vm.emit('COZIER_TO_BACKPACK', {dragType: DragConstants.SPRITE, payload: target.id});
+            print(`Put ${target.sprite.name} in the backpack`);
+        };
+        document.addEventListener('dragover', onOver);
+        document.addEventListener('drop', onDrop);
+        return () => {
+            document.removeEventListener('dragover', onOver);
+            document.removeEventListener('drop', onDrop);
+        };
+    }, []);
     if (getSpace() !== '3d') return null;
     return (
         <React.Fragment>
+            <PackDrop
+                onDrop={({payload}) => fetchSprite(payload.bodyUrl)
+                    .then(zip => vm.addSprite(zip))
+                    .catch(e => print(`Couldn't take that out of the backpack: ${e.message || e}`))}
+            />
             <div
                 className={styles.anchor}
                 data-engine-main
@@ -1655,7 +1693,7 @@ const Engine = ({vm, activeTabIndex, onActivateTab, onOpenLibrary, onFullScreen}
                     key={`animate-${editingObject.id}`}
                     target={editingObject}
                     vm={vm}
-                    onImport={file => importFile(vm, file).then(t => t && vm.setEditingTarget(t.id))}
+                    onImport={files => importFiles(vm, files).then(made => made.length && vm.setEditingTarget(made[0].id))}
                 />
             ) : null}
             {view === 'model' && editingObject ? (

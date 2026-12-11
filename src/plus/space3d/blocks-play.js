@@ -5,7 +5,7 @@
  */
 import {cast, clamp, icon, number, objectMenu, text} from './block-tools';
 import {findObject, getVm, rt} from './state';
-import {findAnim} from './rig';
+import {findAnim, findJoint, jointsOf} from './rig';
 import {isPlayingAnim, modelOf, play, playOnTop, stop} from './animator';
 
 const ANIM_ID = 'cozier3dAnim';
@@ -26,9 +26,7 @@ const openTarget = id => (id && getVm().runtime.getTargetById(id)) || getVm().ed
 const findPart = (target, name) => {
     const model = modelOf(target);
     if (!model) return null;
-    const wanted = cast.str(name).toLowerCase();
-    return model.parts.find(p => p.name.toLowerCase() === wanted) ||
-        model.parts.find(p => (p.role || '').toLowerCase() === wanted) || null;
+    return findJoint(model, cast.str(name));
 };
 
 const createAnimationBlocks = () => class Cozier3DAnimation {
@@ -102,7 +100,7 @@ const createAnimationBlocks = () => class Cozier3DAnimation {
 
     partsMenu (id) {
         const model = modelOf(openTarget(id));
-        return orNone(((model && model.parts) || []).map(p => p.name));
+        return orNone(model ? jointsOf(model).map(p => p.name) : []);
     }
 
     objectsMenu () {

@@ -6,7 +6,7 @@ import classNames from 'classnames';
 import PropTypes from 'prop-types';
 import React, {useRef} from 'react';
 
-import {ROOT} from './rig';
+import {ROOT, jointsOf} from './rig';
 import styles from './engine.css';
 
 const NEAR = 0.012;
@@ -66,8 +66,9 @@ const Timeline = ({anim, model, time, picked, selected, onTime, onPick, onSelect
         }, () => !moved && onTime(t));
     };
 
-    const ids = [ROOT].concat(model.parts.map(p => p.id)).filter(id => anim.keys[id]);
-    const name = id => (id === ROOT ? 'Whole model' : model.parts.find(p => p.id === id).name);
+    const joints = jointsOf(model);
+    const ids = [ROOT].concat(joints.map(p => p.id)).filter(id => anim.keys[id]);
+    const name = id => (id === ROOT ? 'Whole model' : joints.find(p => p.id === id).name);
     const percent = t => `${t / anim.len * 100}%`;
     const keyRow = (rowIds, all) => times(rowIds.map(id => anim.keys[id])).filter(t => t <= anim.len + NEAR)
         .map(t => {

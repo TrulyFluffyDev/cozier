@@ -674,6 +674,7 @@ const toTriangles = (mesh, rounded) => {
     const position = [];
     const normal = [];
     const face = [];
+    const at = []; // which point each corner is
     const normals = mesh.f.map(f => faceNormal(mesh.v, f));
     const shared = [];
     if (rounded) {
@@ -684,11 +685,12 @@ const toTriangles = (mesh, rounded) => {
     mesh.f.forEach((f, k) => triangulate(mesh.v, f, normals[k]).forEach(tri => {
         face.push(k);
         tri.forEach(i => {
+            at.push(i);
             position.push(mesh.v[i * 3], mesh.v[(i * 3) + 1], mesh.v[(i * 3) + 2]);
             normal.push(...(rounded ? normalize(shared[i]) : normals[k]));
         });
     }));
-    return {position, normal, face};
+    return {position, normal, face, at};
 };
 
 export {

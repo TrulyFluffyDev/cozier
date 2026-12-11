@@ -10,7 +10,7 @@ import TWAccentThemeMenu from './tw-theme-accent.jsx';
 import TWGuiThemeMenu from './tw-theme-gui.jsx';
 import TWBlocksThemeMenu from './tw-theme-blocks.jsx';
 import TWDesktopSettings from './tw-desktop-settings.jsx';
-import LookMenuItem, {CostumeMotionMenuItem} from '../../plus/components/look-menu-item.jsx';
+import LookMenuItem, {CameraPresetItems, CostumeMotionMenuItem} from '../../plus/components/look-menu-item.jsx';
 
 import menuBarStyles from './menu-bar.css';
 import styles from './settings-menu.css';
@@ -72,6 +72,7 @@ const SettingsMenu = ({
                 )}
                 {onClickDesktopSettings && <TWDesktopSettings onClick={onClickDesktopSettings} />}
             </MenuSection>
+            <CameraPresetItems />
         </MenuBarMenu>
     </MenuLabel>
 );

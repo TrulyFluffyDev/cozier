@@ -3,7 +3,7 @@ import PropTypes from 'prop-types';
 import React, {useEffect, useRef, useState} from 'react';
 
 import {DEFAULTS, PRESETS, normalize, update, look, emit, spawn} from './engine';
-import {subscribe, getTypes, setTypes, getMyPresets, setMyPresets} from './types';
+import {subscribe, getTypes, setTypes, renameInBlocks, getMyPresets, setMyPresets} from './types';
 import Icon from '../space3d/icons.jsx';
 import Menu from '../space3d/menu.jsx';
 import {Row, Section, Select, Toggle} from '../space3d/fields.jsx';
@@ -307,12 +307,13 @@ const ParticlesTab = ({vm, onActivateTab}) => {
         names.forEach(k => {
             out[k === from ? n : k] = types[k];
         });
+        renameInBlocks(runtime, from, n);
         setTypes(runtime, out);
         setSelected(n);
     };
     const remove = n => {
         // eslint-disable-next-line no-alert
-        if (!window.confirm(`Delete the particle type "${n}"? Blocks that use it will fall back to sparks.`)) return;
+        if (!window.confirm(`Delete the particle type "${n}"? Blocks that use it won't show anything.`)) return;
         const out = Object.assign({}, types);
         delete out[n];
         setTypes(runtime, out);

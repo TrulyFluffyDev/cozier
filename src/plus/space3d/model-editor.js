@@ -9,9 +9,11 @@ import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {TransformControls} from 'three/examples/jsm/controls/TransformControls.js';
 
 import Nav, {VIEWS} from './nav';
+import {leftTurns} from './camera-preset';
 import {applyTexture, onTextureLoad} from './textures';
 import {LIB} from './render';
-import {boxOfParts, buildPart, disposeModel, measure, meshGeometry} from './model';
+import RigEditor from './rig-editor';
+import {boxOfParts, buildPart, buildRig, disposeModel, finishRig, measure, meshGeometry} from './model';
 import {helpersOf, meshWith, mirrorAxes} from './modifiers';
 import {faceNormal} from './math';
 import {average, convertSelection, count, edgeOf, edgesOf, moveWeighted, point, pointsOf, softWeights} from './poly';
@@ -47,7 +49,7 @@ const addLights = scene => {
 };
 
 class ModelEditor {
-    constructor (container, {onSelect, onChange, onPick, onLoop, onBox, onMesh, onMenu, onToolEnd}) {
+    constructor (container, {onSelect, onChange, onPick, onLoop, onBox, onMesh, onMenu, onToolEnd, onRig}) {
         this.container = container;
         this.onSelect = onSelect; // picked a part
         this.onChange = onChange; // handles moved parts: {id: new settings}
@@ -57,6 +59,8 @@ class ModelEditor {
         this.onMesh = onMesh; // handles or a live tool changed the mesh
         this.onContext = onMenu; // right click
         this.onToolEnd = onToolEnd; // a live tool finished or was cancelled
+        this.onRig = onRig; // what rig mode tells, see rig-editor.js
+        this.rig = null; // a RigEditor while in rig mode
 
         this.renderer = new THREE.WebGLRenderer({antialias: true});
         this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -115,6 +119,11 @@ class ModelEditor {
         this.gizmo.addEventListener('dragging-changed', e => {
             this.orbit.enabled = !e.value;
             this.dragging = e.value;
+            if (this.rig) {
+                if (e.value) this.rig.startDrag();
+                else this.rig.endDrag();
+                return;
+            }
             if (e.value) this.rememberPicked();
             if (this.edit) {
                 if (e.value) this.startMeshDrag();
@@ -123,7 +132,11 @@ class ModelEditor {
                 this.writeBack();
             }
         });
-        this.gizmo.addEventListener('objectChange', () => (this.edit ? this.meshDrag() : this.dragOthers()));
+        this.gizmo.addEventListener('objectChange', () => {
+            if (this.rig) this.rig.drag();
+            else if (this.edit) this.meshDrag();
+            else this.dragOthers();
+        });
 
         this.dirty = true;
         const redraw = () => {
@@ -163,8 +176,12 @@ class ModelEditor {
                 e.preventDefault();
                 return;
             }
+            if (this.rig && this.rig.down(e)) {
+                e.stopImmediatePropagation();
+                return;
+            }
             this.down = {x: e.clientX, y: e.clientY, button: e.button, handle: !!this.gizmo.axis};
-            const free = this.tool === 'select' && !e.altKey && !this.gizmo.axis;
+            const free = !this.rig && (this.tool === 'select' || !leftTurns()) && !e.altKey && !this.gizmo.axis;
             if ((this.boxing || free) && e.button === 0 && e.target === this.canvas) {
                 e.stopImmediatePropagation();
                 this.down.box = true;
@@ -174,15 +191,18 @@ class ModelEditor {
         this.onPointerMove = e => {
             this.pointer = {x: e.clientX, y: e.clientY};
             if (this.live) this.moveLive();
+            else if (this.rig) this.rig.move(e);
             if (this.down && this.down.box) this.drawBox(e.clientX, e.clientY);
         };
         this.onPointerUp = e => {
+            if (this.rig && this.rig.up()) return;
             const d = this.down;
             this.down = null;
             if (!d) return;
             const still = Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 4;
             if (d.button === 2 && still && e.target === this.canvas) {
-                this.onContext(e.clientX, e.clientY, this.edit ? null : this.pick(e.clientX, e.clientY));
+                if (this.rig) this.rig.click(e);
+                this.onContext(e.clientX, e.clientY, this.edit || this.rig ? null : this.pick(e.clientX, e.clientY));
                 return;
             }
             if (d.button !== 0 || (!d.box && e.target !== this.canvas)) return;
@@ -197,6 +217,10 @@ class ModelEditor {
             }
             if (this.dragging || d.handle) return;
             if (!still) return;
+            if (this.rig) {
+                this.rig.click(e);
+                return;
+            }
             if (this.edit && e.altKey) {
                 const hit = this.nearestEdge(e.clientX, e.clientY, 30);
                 if (hit) this.onLoop(hit.key, e.shiftKey);
@@ -321,7 +345,9 @@ class ModelEditor {
             o.material.dispose();
             o.removeFromParent();
         });
-        if (this.edit) {
+        if (this.rig) {
+            this.rig.place();
+        } else if (this.edit) {
             this.drawOverlay();
         } else {
             this.picked.forEach(id => {
@@ -400,6 +426,24 @@ class ModelEditor {
     setEdit (edit) {
         this.edit = edit;
         this.select(this.picked);
+    }
+
+    /** Show and edit the bones ({picked, end, brush}), or stop that (null). */
+    setRig (state) {
+        if (!state) {
+            if (!this.rig) return;
+            const {rig} = this;
+            rig.hideWeights();
+            this.rig = null;
+            rig.dispose();
+            this.select(this.picked);
+            return;
+        }
+        if (!this.rig) {
+            this.rig = new RigEditor(this, this.onRig);
+            this.select(this.picked);
+        }
+        this.rig.update(this.model, state);
     }
 
     setXray (on) {
@@ -858,6 +902,7 @@ class ModelEditor {
      * @return {boolean} false when nothing is picked
      */
     startGrab (kind) {
+        if (this.rig) return this.rig.grab(kind);
         const obj = this.edit ? this.editObject() : this.objects.get(this.selected);
         const mesh = this.edit && this.editMesh();
         if (!obj || (this.edit && !(mesh && this.edit.picked.size))) return false;
@@ -1014,6 +1059,7 @@ class ModelEditor {
         this.gizmo.enabled = on;
         this.helper.visible = on && !!this.gizmo.object;
         if (on) this.gizmo.setMode({move: 'translate', rotate: 'rotate', scale: 'scale'}[tool]);
+        if (this.rig) this.rig.place();
         this.dirty = true;
     }
 
@@ -1036,7 +1082,7 @@ class ModelEditor {
                 box.expandByPoint(new THREE.Vector3(...point(mesh, i)).applyMatrix4(obj.matrixWorld)));
         } else {
             this.picked.forEach(id => box.expandByObject(this.objects.get(id)));
-            if (box.isEmpty()) box.setFromObject(this.parts);
+            if (box.isEmpty()) box.copy(boxOfParts(this.parts));
         }
         if (box.isEmpty()) return;
         const center = box.getCenter(new THREE.Vector3());
@@ -1127,7 +1173,12 @@ class ModelEditor {
     exportable () {
         const group = new THREE.Group();
         const helpers = helpersOf(this.model);
-        this.model.parts.forEach(part => !helpers.has(part.id) && !part.hidden && group.add(buildPart(part, LIB, null, this.model)));
+        const rig = buildRig(this.model);
+        this.model.parts.forEach(part => !helpers.has(part.id) && !part.hidden &&
+            group.add(buildPart(part, LIB, null, this.model, rig)));
+        if (rig) group.add(rig.root);
+        group.updateMatrixWorld(true);
+        finishRig(rig);
         group.scale.setScalar(0.01); // a cube is 1 m in other programs
         return group;
     }
@@ -1165,6 +1216,8 @@ class ModelEditor {
         window.removeEventListener('pointerup', this.onPointerUp);
         this.clearOverlay();
         this.edit = null;
+        if (this.rig) this.rig.dispose();
+        this.rig = null;
         this.select([]);
         this.gizmo.dispose();
         this.orbit.dispose();

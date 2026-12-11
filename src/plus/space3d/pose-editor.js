@@ -9,9 +9,10 @@ import {TransformControls} from 'three/examples/jsm/controls/TransformControls.j
 import Nav, {VIEWS} from './nav';
 import {LIB} from './render';
 import {onTextureLoad} from './textures';
-import {applyPose, boxOfParts, buildPart, disposeModel} from './model';
+import BoneShapes from './bone-shapes';
+import {applyPose, boxOfParts, buildPart, buildRig, disposeModel, finishRig} from './model';
 import {helpersOf} from './modifiers';
-import {REST, ROOT, jointOf, movesOf, rootJoint, rootMove} from './rig';
+import {REST, ROOT, baseMove, jointOf, jointsOf, movesOf, nearest, rootJoint} from './rig';
 import {addLights} from './model-editor';
 
 const MODES = {rotate: 'rotate', move: 'translate', scale: 'scale', joint: 'translate'};
@@ -19,15 +20,6 @@ const MODES = {rotate: 'rotate', move: 'translate', scale: 'scale', joint: 'tran
 const rad = THREE.MathUtils.degToRad;
 const deg = THREE.MathUtils.radToDeg;
 const round = (v, k = 10) => Math.round(v * k) / k;
-
-/** The same turn written so it's closest to how it was before (so keys in between don't spin around). */
-const nearest = (turn, before) => {
-    const close = list => list.map((v, i) => v + (Math.round((before[i] - v) / 360) * 360));
-    const a = close(turn);
-    const b = close([180 - turn[0], turn[1] + 180, turn[2] + 180]);
-    const far = list => list.reduce((sum, v, i) => sum + Math.abs(v - before[i]), 0);
-    return (far(b) < far(a) ? b : a).map(v => round(v));
-};
 
 class PoseEditor {
     /**
@@ -82,6 +74,8 @@ class PoseEditor {
             o.frustumCulled = false;
             this.scene.add(o);
         });
+        this.shapes = new BoneShapes();
+        this.scene.add(this.shapes);
         this.outline = new THREE.BoxHelper(undefined, 0xffa53a);
         this.outline.material.depthTest = false;
         this.outline.material.transparent = true;
@@ -150,20 +144,25 @@ class PoseEditor {
     /** Show a model. Only builds it again when its parts changed. */
     setModel (model) {
         this.model = model;
-        if (this.built !== model.parts) {
+        if (this.built !== model.parts || this.builtBones !== model.bones) {
             this.built = model.parts;
+            this.builtBones = model.bones;
             disposeModel(this.parts);
             this.parts.clear();
             const helpers = helpersOf(model);
+            const rig = buildRig(model);
             this.objects = model.parts.map(part => {
                 const obj = buildPart(part, LIB, () => {
                     this.built = null;
                     this.setModel(this.model);
-                }, model);
+                    if (this.empty) this.frame();
+                }, model, rig);
                 obj.visible = !part.hidden && !helpers.has(part.id);
                 this.parts.add(obj);
                 return obj;
             });
+            if (rig) this.parts.add(rig.root);
+            finishRig(rig);
             const box = boxOfParts(this.parts);
             this.grid.position.y = Number.isFinite(box.min.y) ? box.min.y - 0.2 : 0;
         }
@@ -207,11 +206,10 @@ class PoseEditor {
     /** Where the joint of a part is and what moves it along, before its own turn. */
     above (id) {
         if (id === ROOT) return {m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0], joint: rootJoint(this.model)};
-        const part = this.model.parts.find(p => p.id === id);
+        const part = jointsOf(this.model).find(p => p.id === id);
         if (!part) return null;
         const joint = jointOf(part);
-        const move = movesOf(this.model, this.pose).get(joint.parent) || rootMove(this.model, this.pose);
-        return Object.assign({joint: [joint.x, joint.y, joint.z]}, move);
+        return Object.assign({joint: [joint.x, joint.y, joint.z]}, baseMove(this.model, part, this.pose));
     }
 
     placeHandles () {
@@ -255,6 +253,12 @@ class PoseEditor {
     drawBones () {
         if (!this.model) return;
         const moves = movesOf(this.model, this.pose);
+        const bones = this.model.bones || [];
+        this.shapes.draw(bones.map(b => {
+            const {m, t} = moves.get(b.id);
+            const put = v => [0, 3, 6].map((k, i) => (m[k] * v[0]) + (m[k + 1] * v[1]) + (m[k + 2] * v[2]) + t[i]);
+            return {id: b.id, head: put([b.joint.x, b.joint.y, b.joint.z]), tip: put(b.tip), reach: !!b.reach, still: b.still};
+        }), this.selected ? [this.selected] : [], 'body');
         const at = new Map();
         this.model.parts.forEach(part => {
             const j = jointOf(part);
@@ -268,7 +272,7 @@ class PoseEditor {
         this.model.parts.forEach(part => {
             const parent = jointOf(part).parent;
             // Eyes and hair just sit on the head: their dots would only be in the way
-            const main = part.role || part.id === this.selected || !this.model.parts.some(p => p.role);
+            const main = part.id === this.selected || (!bones.length && (part.role || !this.model.parts.some(p => p.role)));
             if (!main) return;
             if (at.has(parent)) lines.push(...at.get(parent), ...at.get(part.id));
             dots.push(...at.get(part.id));
@@ -288,12 +292,15 @@ class PoseEditor {
 
     setBones (on) {
         this.bones.visible = on;
+        this.shapes.visible = on;
         this.dots.visible = on;
         this.dirty = true;
     }
 
     pick (clientX, clientY) {
         const r = this.canvas.getBoundingClientRect();
+        const bone = this.shapes.visible && this.shapes.pick(this.camera, r, clientX, clientY);
+        if (bone) return bone.id;
         const ray = new THREE.Raycaster();
         ray.setFromCamera(new THREE.Vector2((((clientX - r.left) / r.width) * 2) - 1,
             1 - (((clientY - r.top) / r.height) * 2)), this.camera);
@@ -301,12 +308,26 @@ class PoseEditor {
         if (!hits.length) return null;
         let o = hits[0].object;
         while (o && o.userData.partId === undefined) o = o.parent;
-        return o ? o.userData.partId : null;
+        if (!o) return null;
+        // On something that bends: the bone closest to where you clicked
+        const own = (this.model.bones || []).some(b => b.of === o.userData.partId);
+        if (!own && !o.userData.bends) return o.userData.partId;
+        const [line, near] = [new THREE.Line3(), new THREE.Vector3()];
+        let found = null;
+        let least = Infinity;
+        this.shapes.list.forEach(b => {
+            line.start.fromArray(b.head);
+            line.end.fromArray(b.tip);
+            const d = line.closestPointToPoint(hits[0].point, true, near).distanceTo(hits[0].point);
+            if (d < least && !b.still) [least, found] = [d, b.id];
+        });
+        return found;
     }
 
     frame () {
-        const box = new THREE.Box3().setFromObject(this.parts);
-        if (box.isEmpty()) return;
+        const box = boxOfParts(this.parts);
+        this.empty = box.isEmpty(); // its file is still loading: comes back here then
+        if (this.empty) return;
         const way = this.camera.position.clone().sub(this.orbit.target)
             .normalize();
         box.getCenter(this.orbit.target);
@@ -338,6 +359,7 @@ class PoseEditor {
         this.gizmo.dispose();
         this.orbit.dispose();
         this.nav.dispose();
+        this.shapes.dispose();
         disposeModel(this.parts);
         this.renderer.dispose();
         this.canvas.remove();

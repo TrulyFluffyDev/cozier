@@ -30,64 +30,115 @@ const iconOf = p => ({mesh: 'library', poly: 'mesh'}[p.kind] || p.shape);
 
 /* ---------- Outliner ---------- */
 
-const Outliner = ({parts, picked, ghosts, onPick, onPatch, onEdit}) => {
+const Outliner = ({parts, picked, ghosts, onPick, onPatch, onEdit, onRenameGroup}) => {
     const [naming, setNaming] = useState(null);
-    return (
-        <div className={styles.outliner}>
-            {parts.map(p => (
-                <div
-                    key={p.id}
-                    className={classNames(styles.item, {[styles.itemSelected]: picked.includes(p.id),
-                        [styles.itemOff]: (p.hidden || (ghosts && ghosts.has(p.id))) && !picked.includes(p.id)})}
-                    title={ghosts && ghosts.has(p.id) ? 'Only used by a Boolean modifier' : null}
-                    onClick={e => onPick(p.id, e.shiftKey || e.ctrlKey || e.metaKey)}
-                    onDoubleClick={() => setNaming(p.id)}
-                >
-                    {onEdit ? (
-                        <button
-                            className={styles.itemTool}
-                            title="Edit this mesh (Tab)"
-                            onClick={e => {
-                                e.stopPropagation();
-                                onEdit(p.id);
-                            }}
-                        ><Icon name={iconOf(p)} /></button>
-                    ) : <span className={styles.itemTool}><Icon name={iconOf(p)} /></span>}
-                    {naming === p.id ? (
-                        <input
-                            autoFocus
-                            className={styles.itemInput}
-                            defaultValue={p.name}
-                            onBlur={e => {
-                                setNaming(null);
-                                if (e.target.value.trim() && e.target.value !== p.name) {
-                                    onPatch(p.id, {name: e.target.value.trim()});
-                                }
-                            }}
-                            onKeyDown={e => {
-                                if (e.key === 'Enter') e.target.blur();
-                                if (e.key === 'Escape') setNaming(null);
-                            }}
-                        />
-                    ) : <span className={styles.itemName}>{p.name}</span>}
-                    {p.color ? (
-                        <i
-                            className={styles.swatch}
-                            style={{background: p.color}}
-                        />
-                    ) : null}
-                    <button
-                        className={styles.itemTool}
-                        title={p.hidden ? 'Show' : 'Hide (H)'}
-                        onClick={e => {
-                            e.stopPropagation();
-                            onPatch(p.id, {hidden: !p.hidden});
-                        }}
-                    ><Icon name={p.hidden ? 'eyeOff' : 'eye'} /></button>
-                </div>
-            ))}
+    const [closed, setClosed] = useState([]); // folded groups
+    const nameInput = (name, rename) => (
+        <input
+            autoFocus
+            className={styles.itemInput}
+            defaultValue={name}
+            onBlur={e => {
+                const next = e.target.value.trim();
+                setNaming(null);
+                if (next && next !== name) rename(next);
+            }}
+            onKeyDown={e => {
+                if (e.key === 'Enter') e.target.blur();
+                if (e.key === 'Escape') {
+                    e.target.value = name;
+                    setNaming(null);
+                }
+            }}
+        />
+    );
+    const adds = e => e.shiftKey || e.ctrlKey || e.metaKey;
+    const partRow = p => (
+        <div
+            key={p.id}
+            className={classNames(styles.item, {[styles.itemInside]: p.group,
+                [styles.itemSelected]: picked.includes(p.id),
+                [styles.itemOff]: (p.hidden || (ghosts && ghosts.has(p.id))) && !picked.includes(p.id)})}
+            title={ghosts && ghosts.has(p.id) ? 'Only used by a Boolean modifier' : null}
+            onClick={e => onPick([p.id], adds(e))}
+            onDoubleClick={() => setNaming(p.id)}
+        >
+            {onEdit ? (
+                <button
+                    className={styles.itemTool}
+                    title="Edit this mesh (Tab)"
+                    onClick={e => {
+                        e.stopPropagation();
+                        onEdit(p.id);
+                    }}
+                ><Icon name={iconOf(p)} /></button>
+            ) : <span className={styles.itemTool}><Icon name={iconOf(p)} /></span>}
+            {naming === p.id ? nameInput(p.name, name => onPatch([p.id], {name})) : (
+                <span className={styles.itemName}>{p.name}</span>
+            )}
+            {p.color ? (
+                <i
+                    className={styles.swatch}
+                    style={{background: p.color}}
+                />
+            ) : null}
+            <button
+                className={styles.itemTool}
+                title={p.hidden ? 'Show' : 'Hide (H)'}
+                onClick={e => {
+                    e.stopPropagation();
+                    onPatch([p.id], {hidden: !p.hidden});
+                }}
+            ><Icon name={p.hidden ? 'eyeOff' : 'eye'} /></button>
         </div>
     );
+    const groupRow = (name, members) => {
+        const ids = members.map(p => p.id);
+        const hidden = members.every(p => p.hidden);
+        const open = !closed.includes(name);
+        return (
+            <div
+                key={`group ${name}`}
+                className={classNames(styles.item, {[styles.itemSelected]: ids.every(id => picked.includes(id)),
+                    [styles.itemOff]: hidden})}
+                onClick={e => onPick(ids, adds(e))}
+                onDoubleClick={() => setNaming(`group ${name}`)}
+            >
+                <button
+                    className={styles.itemTool}
+                    title={open ? 'Fold' : 'Unfold'}
+                    onClick={e => {
+                        e.stopPropagation();
+                        setClosed(open ? closed.concat(name) : closed.filter(n => n !== name));
+                    }}
+                ><Icon name={open ? 'folderOpen' : 'folder'} /></button>
+                {naming === `group ${name}` ? nameInput(name, next => onRenameGroup(name, next)) : (
+                    <span className={styles.itemName}>{name}</span>
+                )}
+                <button
+                    className={styles.itemTool}
+                    title={hidden ? 'Show' : 'Hide (H)'}
+                    onClick={e => {
+                        e.stopPropagation();
+                        onPatch(ids, {hidden: !hidden});
+                    }}
+                ><Icon name={hidden ? 'eyeOff' : 'eye'} /></button>
+            </div>
+        );
+    };
+    const rows = [];
+    const groups = new Set();
+    parts.forEach(p => {
+        if (!p.group) {
+            rows.push(partRow(p));
+        } else if (!groups.has(p.group)) {
+            groups.add(p.group);
+            const members = parts.filter(x => x.group === p.group);
+            rows.push(groupRow(p.group, members));
+            if (!closed.includes(p.group)) rows.push(...members.map(partRow));
+        }
+    });
+    return <div className={styles.outliner}>{rows}</div>;
 };
 
 Outliner.propTypes = {
@@ -95,6 +146,7 @@ Outliner.propTypes = {
     onEdit: PropTypes.func,
     onPatch: PropTypes.func,
     onPick: PropTypes.func,
+    onRenameGroup: PropTypes.func,
     parts: PropTypes.array, // eslint-disable-line react/forbid-prop-types
     picked: PropTypes.arrayOf(PropTypes.string)
 };

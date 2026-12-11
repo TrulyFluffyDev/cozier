@@ -1,9 +1,12 @@
 /**
  * Moving the camera in the 3D views, the way Blender does it: the middle mouse button turns, with Shift it
  * pans and with Ctrl it zooms; Alt + left drag turns too. Without a middle button: drag an empty place, drag
- * with the right button to pan, or use the ball and the buttons in the corner.
+ * with the right button to pan, or use the ball and the buttons in the corner. Whether the left button turns is a
+ * setting (camera-preset.js).
  */
 import * as THREE from 'three';
+
+import {leftTurns} from './camera-preset';
 
 const BALL = 76;
 const AXES = [['x', '#f0506a', [1, 0, 0]], ['y', '#79c31a', [0, 1, 0]], ['z', '#3f8df0', [0, 0, 1]]];
@@ -42,6 +45,7 @@ class Nav {
         this.container = container;
         // First in line: decides what the button means before the controls see it
         this.onDown = e => {
+            orbit.mouseButtons.LEFT = leftTurns() || e.altKey ? THREE.MOUSE.ROTATE : null;
             if (e.button === 1) {
                 e.preventDefault(); // no auto-scroll
                 orbit.mouseButtons.MIDDLE = e.ctrlKey || e.metaKey ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE;

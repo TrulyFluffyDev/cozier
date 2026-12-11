@@ -1,10 +1,11 @@
 /**
- * Particles & Light blocks. Particle types are designed in the Particles tab (or picked from the
- * built-in presets) and played here with the same engine as the tab's preview. Drawn by the
- * renderer on its own pen-layer surface, so they show on the stage, in screenshots and the player.
+ * Particles & Light blocks. They use the particle types of the project, which are designed in the Particles tab,
+ * and play them with the same engine as the tab's preview. Drawn by the renderer on its own pen-layer surface,
+ * so they show on the stage, in screenshots and the player.
  */
 import {normalize, update, look, emit, spawn, hexToRGB} from '../particles/engine';
 import {getVersion, resolveType, typeNames, installSaveHook} from '../particles/types';
+import {getSpace, pointer} from '../space3d/state';
 
 const EXTENSION_ID = 'cozierParticles';
 
@@ -15,6 +16,14 @@ const ICON = `data:image/svg+xml;base64,${btoa(
     '<circle cx="29" cy="12" r="2" fill="#fff" opacity=".7"/><circle cx="30" cy="27" r="3" fill="#fff" opacity=".6"/>' +
     '<circle cx="12" cy="29" r="1.8" fill="#fff" opacity=".7"/></svg>'
 )}`;
+
+const NONE = '(none yet)'; // the project has no particles: make them in the Particles tab
+
+/** Where a sprite is on the screen, also when it stands in the 3D world. Null behind the camera. */
+const onScreen = target => {
+    if (!target || target.isStage) return [0, 0];
+    return getSpace() === '3d' && target.cozier3d ? pointer.screen(target.cozier3d) : [target.x, target.y];
+};
 
 const PROPS = {
     'rate': 'rate',
@@ -48,7 +57,7 @@ const createParticles = vm => {
         }
 
         getInfo () {
-            const TYPE = {type: 'string', menu: 'types', defaultValue: 'sparks'};
+            const TYPE = {type: 'string', menu: 'types', defaultValue: typeNames(this.runtime)[0] || NONE};
             const XY = {X: {type: 'number', defaultValue: 0}, Y: {type: 'number', defaultValue: 0}};
             return {
                 id: EXTENSION_ID,
@@ -85,7 +94,8 @@ const createParticles = vm => {
         }
 
         typeMenu () {
-            return typeNames(this.runtime);
+            const names = typeNames(this.runtime);
+            return names.length ? names : [NONE];
         }
 
         ensureSkin () {
@@ -106,13 +116,16 @@ const createParticles = vm => {
                 this.cacheVersion = getVersion();
             }
             if (!this.cache.has(name)) {
-                this.cache.set(name, normalize(Object.assign({}, resolveType(this.runtime, name), this.overrides.get(name))));
+                const found = resolveType(this.runtime, name);
+                this.cache.set(name, found && normalize(Object.assign({}, found, this.overrides.get(name))));
             }
             return this.cache.get(name);
         }
 
         start (type, follow, x, y) {
             const name = String(type);
+            const s = this.settings(name);
+            if (!s) return;
             const key = `${name}|${follow ? follow.id : '@'}`;
             let e = this.emitters.get(key);
             if (!e) {
@@ -122,13 +135,13 @@ const createParticles = vm => {
             e.x = x;
             e.y = y;
             e.running = true;
-            const s = this.settings(name);
             for (let i = 0; i < s.burst; i++) this.particles.push(Object.assign(spawn(s, x, y), {owner: e}));
         }
 
         startOnMe ({TYPE}, util) {
             const t = util.target;
-            this.start(TYPE, t.isStage ? null : t, t.isStage ? 0 : t.x, t.isStage ? 0 : t.y);
+            const at = onScreen(t) || [1e6, 1e6];
+            this.start(TYPE, t.isStage ? null : t, at[0], at[1]);
         }
 
         startAt ({TYPE, X, Y}) {
@@ -137,13 +150,14 @@ const createParticles = vm => {
 
         burst (count, type, x, y) {
             const s = this.settings(type);
+            if (!s) return;
             const n = Math.min(1000, Math.max(0, Math.round(Number(count) || 0)));
             for (let i = 0; i < n; i++) this.particles.push(spawn(s, x, y));
         }
 
         burstOnMe ({COUNT, TYPE}, util) {
-            const t = util.target;
-            this.burst(COUNT, TYPE, t.isStage ? 0 : t.x, t.isStage ? 0 : t.y);
+            const at = onScreen(util.target);
+            if (at) this.burst(COUNT, TYPE, at[0], at[1]);
         }
 
         burstAt ({COUNT, TYPE, X, Y}) {
@@ -244,10 +258,13 @@ const createParticles = vm => {
                         this.emitters.delete(key);
                         return;
                     }
-                    e.x = e.follow.x;
-                    e.y = e.follow.y;
+                    const at = onScreen(e.follow);
+                    if (!at) return;
+                    [e.x, e.y] = at;
                 }
-                emit(e, this.settings(e.type), e.x, e.y, dt, this.particles);
+                const s = this.settings(e.type);
+                if (s) emit(e, s, e.x, e.y, dt, this.particles);
+                else this.emitters.delete(key); // deleted in the tab meanwhile
             });
             this.particles = update(this.particles, dt);
 
@@ -259,8 +276,9 @@ const createParticles = vm => {
             }
             this.lights.forEach(l => {
                 if (l.follow && alive(l.follow)) {
-                    l.x = l.follow.x;
-                    l.y = l.follow.y;
+                    const at = onScreen(l.follow);
+                    if (!at) return;
+                    [l.x, l.y] = at;
                 }
                 const [cr, cg, cb] = hexToRGB(l.color);
                 const glowAlpha = 0.07 + ((this.darkness / 100) * 0.05);

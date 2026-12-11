@@ -11,11 +11,15 @@ import Menu from './menu.jsx';
 import PoseEditor from './pose-editor';
 import Timeline, {times} from './timeline.jsx';
 import {NumberField, Row, Section, Select, Toggle} from './fields.jsx';
-import {ACCEPT, hasModel, modelFromObject} from './model';
+import {hasModel, modelFromObject} from './model';
+import {ACCEPT} from './import-model';
+import {pickedFiles} from './gather-files';
 import {
-    EASING_NAMES, PRESETS, REST, ROLES, ROOT, changeKeys, connect, copyPose, emptyAnim, jointOf, makePreset,
+    EASING_NAMES, PRESETS, REST, ROLES, ROOT, changeKeys, connect, copyPose, emptyAnim, jointOf, jointsOf, makePreset,
     mirrorPose, retarget, sample, setKey, stretch, uniqueName
 } from './rig';
+import {attachParts, patchJoint} from './bones';
+import {BonePanel, ControlPanel} from './rig-panels.jsx';
 import {objectTargets, touch} from './state';
 import styles from './engine.css';
 
@@ -35,6 +39,7 @@ const AnimateView = ({target, vm, onImport}) => {
     const hostRef = useRef(null);
     const viewRef = useRef(null);
     const fileRef = useRef(null);
+    const folderRef = useRef(null);
     const undoRef = useRef([]);
     const redoRef = useRef([]);
     const overRef = useRef(false);
@@ -55,8 +60,10 @@ const AnimateView = ({target, vm, onImport}) => {
     const model = hasModel(o) ? o.model : plain.current;
     const anims = model.anims || [];
     const anim = anims.find(a => a.id === animId) || anims[0] || null;
-    const selected = part === ROOT || model.parts.some(p => p.id === part) ? part : null;
-    const chosen = model.parts.find(p => p.id === selected) || null;
+    const joints = jointsOf(model);
+    const rigged = !!model.bones;
+    const selected = part === ROOT || joints.some(p => p.id === part) ? part : null;
+    const chosen = joints.find(p => p.id === selected) || null;
     const pose = anim ? sample(anim, time) : {};
     const own = (selected && pose[selected]) || REST;
 
@@ -122,11 +129,11 @@ const AnimateView = ({target, vm, onImport}) => {
             setAnimId(made.id);
         }
     };
-    const patchPart = (id, patch, remember) => commit(Object.assign({}, model, {
-        parts: model.parts.map(p => (p.id === id ? Object.assign({}, p, patch) : p))}), remember);
-    const patchJoint = (patch, remember) => patchPart(selected,
+    const patchPart = (id, patch, remember) => commit(patchJoint(model, id, patch), remember);
+    const moveJoint = (patch, remember) => patchPart(selected,
         {joint: Object.assign({}, jointOf(chosen), patch)}, remember);
-    const connectAll = () => commit(Object.assign({}, model, {parts: connect(model, viewRef.current.boxes())}));
+    const connectAll = () => commit(rigged ? attachParts(model, model.parts.map(p => p.id)) :
+        Object.assign({}, model, {parts: connect(model, viewRef.current.boxes())}));
 
     const removeKeys = () => {
         if (!anim) return;
@@ -146,13 +153,13 @@ const AnimateView = ({target, vm, onImport}) => {
             values[id] = copyPose(REST);
         });
         Object.keys(got).forEach(id => {
-            if (id === ROOT || model.parts.some(p => p.id === id)) values[id] = copyPose(got[id]);
+            if (id === ROOT || joints.some(p => p.id === id)) values[id] = copyPose(got[id]);
         });
         putPose(values);
     };
     const keyEverything = () => {
         const values = {};
-        model.parts.filter(p => p.role || model.parts.length < 2 || pose[p.id]).forEach(p => {
+        joints.filter(p => p.role || joints.length < 2 || p.tip || pose[p.id]).forEach(p => {
             values[p.id] = copyPose(pose[p.id] || REST);
         });
         if (pose[ROOT]) values[ROOT] = copyPose(pose[ROOT]);
@@ -176,6 +183,10 @@ const AnimateView = ({target, vm, onImport}) => {
 
     // Clicking hair or eyes means the head they're on; pick them in the list to move them alone
     const pickInView = id => {
+        if (rigged) {
+            setPart(id);
+            return;
+        }
         let p = model.parts.find(x => x.id === id);
         while (p && !p.role && jointOf(p).parent && model.parts.some(x => x.role)) {
             const parent = jointOf(p).parent;
@@ -199,7 +210,7 @@ const AnimateView = ({target, vm, onImport}) => {
         joint: (id, [x, y, z]) => {
             const first = !draggingRef.current;
             draggingRef.current = true;
-            patchPart(id, {joint: Object.assign({}, jointOf(model.parts.find(p => p.id === id)), {x, y, z})}, first);
+            patchPart(id, {joint: Object.assign({}, jointOf(joints.find(p => p.id === id)), {x, y, z})}, first);
         }};
 
     useEffect(() => {
@@ -226,7 +237,7 @@ const AnimateView = ({target, vm, onImport}) => {
         view.setModel(model);
         view.frame();
         // New parts find out by themselves what they hang from
-        if (hasModel(o) && model.parts.length > 1 && model.parts.some(p => !p.joint)) {
+        if (hasModel(o) && !model.bones && model.parts.length > 1 && model.parts.some(p => !p.joint)) {
             const all = connect(model, view.boxes());
             save(Object.assign({}, model, {parts: model.parts.map((p, i) => (p.joint ? p : all[i]))}));
         }
@@ -319,7 +330,7 @@ const AnimateView = ({target, vm, onImport}) => {
     };
     // The key that decides how the part moves on from here
     const keyNow = anim && selected && (anim.keys[selected] || []).filter(k => k.t <= time + 0.012).pop();
-    const partNames = model.parts.map(p => [p.id, p.name]);
+    const partNames = joints.map(p => [p.id, p.name]);
 
     return (
         <div
@@ -338,6 +349,7 @@ const AnimateView = ({target, vm, onImport}) => {
                     value={target.id}
                     onChange={e => {
                         if (e.target.value === 'import') fileRef.current.click();
+                        else if (e.target.value === 'folder') folderRef.current.click();
                         else vm.setEditingTarget(e.target.value);
                     }}
                 >
@@ -348,14 +360,26 @@ const AnimateView = ({target, vm, onImport}) => {
                         >{t.sprite.name}</option>
                     ))}
                     <option value="import">{'Import a model…'}</option>
+                    <option value="folder">{'Import a folder…'}</option>
                 </select>
                 <input
                     ref={fileRef}
                     type="file"
-                    accept={ACCEPT}
+                    accept={`${ACCEPT},.mtl,.bin,image/*`}
+                    multiple
                     hidden
                     onChange={e => {
-                        if (e.target.files[0]) onImport(e.target.files[0]);
+                        onImport(pickedFiles(e.target.files));
+                        e.target.value = '';
+                    }}
+                />
+                <input
+                    ref={folderRef}
+                    type="file"
+                    webkitdirectory=""
+                    hidden
+                    onChange={e => {
+                        onImport(pickedFiles(e.target.files));
                         e.target.value = '';
                     }}
                 />
@@ -529,7 +553,14 @@ const AnimateView = ({target, vm, onImport}) => {
                                 </Row>
                             )) : null}
                         </Section>
-                        {chosen ? (
+                        {chosen && chosen.tip ? (
+                            <BonePanel
+                                bone={chosen}
+                                model={model}
+                                onChange={next => commit(next)}
+                            />
+                        ) : null}
+                        {chosen && !chosen.tip ? (
                             <Section
                                 title="Joint"
                                 defaultOpen={false}
@@ -548,7 +579,7 @@ const AnimateView = ({target, vm, onImport}) => {
                                     <Select
                                         value={jointOf(chosen).parent || ''}
                                         options={[['', 'Whole model']].concat(partNames.filter(([id]) => id !== chosen.id))}
-                                        onChange={parent => patchJoint({parent})}
+                                        onChange={parent => moveJoint({parent})}
                                     />
                                 </Row>
                                 <Row label="Turns at">
@@ -558,11 +589,18 @@ const AnimateView = ({target, vm, onImport}) => {
                                             axis={a}
                                             label={a.toUpperCase()}
                                             value={jointOf(chosen)[a]}
-                                            onChange={v => patchJoint({[a]: v})}
+                                            onChange={v => moveJoint({[a]: v})}
                                         />
                                     ))}
                                 </Row>
                             </Section>
+                        ) : null}
+                        {chosen && !chosen.tip ? (
+                            <ControlPanel
+                                joint={chosen}
+                                model={model}
+                                onChange={next => commit(next)}
+                            />
                         ) : null}
                     </div>
                 </div>

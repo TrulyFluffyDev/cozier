@@ -4,10 +4,11 @@
  * `rt.auto` picks standing / walking / running / jumping by itself. No three.js here: blocks use this file.
  */
 import {add, apply, mul, rotation, scaled} from './math';
-import {REST, findAnim, mixPoses, movesOf, sample} from './rig';
+import {REST, findAnim, findJoint, mixPoses, movesOf, sample} from './rig';
 import {getSpace, objectTargets, rt} from './state';
 import {frameTime} from './physics';
 import {install as installFlat} from './flat-play';
+import {install as installInWorld} from './in-world';
 
 const WHEN_DONE = 'cozier3dAnim_whenDone';
 let runtimeRef = null;
@@ -137,14 +138,14 @@ const partPlace = (target, partName) => {
     const model = modelOf(target);
     const o = target.cozier3d;
     if (!model) return null;
-    const wanted = String(partName).toLowerCase();
-    const part = model.parts.find(p => p.name.toLowerCase() === wanted) ||
-        model.parts.find(p => (p.role || '').toLowerCase() === wanted);
+    const part = findJoint(model, partName);
     if (!part) return null;
     const move = movesOf(model, poseOf(target) || {}).get(part.id);
     const turn = rotation(o.yaw, o.pitch, o.roll);
     const c = model.center || [0, 0, 0];
-    const middle = add(apply(move.m, [part.x, part.y, part.z]), move.t);
+    // The middle of a part, or of a bone
+    const at = part.tip ? ['x', 'y', 'z'].map((a, i) => (part.joint[a] + part.tip[i]) / 2) : [part.x, part.y, part.z];
+    const middle = add(apply(move.m, at), move.t);
     const size = scaled(turn, o.sx / 100, o.sy / 100, o.sz / 100);
     return {m: mul(turn, move.m), t: add(apply(size, middle.map((v, i) => v - c[i])), [o.x, o.y, o.z])};
 };
@@ -203,6 +204,7 @@ const advance = (target, dt) => {
 const install = runtime => {
     runtimeRef = runtime;
     installFlat(runtime);
+    installInWorld(runtime);
     runtime.on('BEFORE_EXECUTE', () => {
         if (getSpace() !== '3d') return;
         const dt = frameTime();

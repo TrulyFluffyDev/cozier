@@ -17,7 +17,9 @@ const spritePayload = (id, vm) => {
             thumbnail: ''
         };
 
-        const costumeDataUrl = target.sprite.costumes[target.currentCostume].asset.encodeDataURI();
+        // Things in the 3D editor look like their object, not like their costume
+        const objectPicture = vm.cozierPictureOf && vm.cozierPictureOf(target);
+        const costumeDataUrl = objectPicture || target.sprite.costumes[target.currentCostume].asset.encodeDataURI();
 
         return createThumbnail(costumeDataUrl).then(thumbnail => {
             payload.thumbnail = thumbnail;
