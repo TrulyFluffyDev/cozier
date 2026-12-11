@@ -3,7 +3,7 @@
  *
  * A block is `[opcode, args, ...stacks]`. In `args`:
  * - `NAME: 10` or `NAME: 'hi'` fills an input, `NAME: [opcode, args]` puts a reporter in it
- * - `$NAME: 'x'` sets a field (a dropdown that takes no reporters, a variable or a message)
+ * - `$NAME: 'x'` sets a field (a dropdown that takes no reporters, a variable, a list or a message)
  * - `'@NAME:menu': 'x'` fills an input with one of the extension's own menus
  * `stacks` are the blocks inside it (one list for a loop, two for if / else).
  */
@@ -13,12 +13,16 @@ const newId = () => `c3d${Date.now().toString(36)}${(counter++).toString(36)}`;
 /** Ids are made from the name, so scripts of different sprites mean the same variable. */
 const variableId = name => `cozier-var-${name}`;
 const messageId = name => `cozier-msg-${name}`;
+const listId = name => `cozier-list-${name}`;
 
 const BOOLEAN = new Set(['CONDITION', 'OPERAND', 'OPERAND1', 'OPERAND2']);
 const COMPARE = new Set(['operator_equals', 'operator_gt', 'operator_lt']);
 
 const field = (name, value) => {
+    // {name, id}: a variable of one sprite only
+    if (value && typeof value === 'object') return {name, value: value.name, id: value.id, variableType: value.type || ''};
     if (name === 'VARIABLE') return {name, value, id: variableId(value), variableType: ''};
+    if (name === 'LIST') return {name, value, id: listId(value), variableType: 'list'};
     if (name === 'BROADCAST_OPTION') return {name, value, id: messageId(value), variableType: 'broadcast_msg'};
     return {name, value: String(value)};
 };
@@ -104,4 +108,4 @@ const script = (steps, x = 40, y = 40) => {
 /** Several scripts next to each other: `[x, y, steps]` each. */
 const scripts = list => [].concat(...list.map(([x, y, steps]) => script(steps, x, y)));
 
-export {messageId, script, scripts, variableId};
+export {listId, messageId, script, scripts, variableId};

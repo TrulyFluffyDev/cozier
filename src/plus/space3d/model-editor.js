@@ -87,9 +87,6 @@ class ModelEditor {
 
         this.grid = new THREE.GridHelper(1000, 40, 0x56627a, 0x2f3644);
         this.scene.add(this.grid);
-        const axes = new THREE.AxesHelper(60);
-        axes.position.y = 0.5;
-        this.scene.add(axes);
 
         this.camera = new THREE.PerspectiveCamera(FOV, 1, 1, 20000);
         this.camera.position.set(260, 200, -320);
@@ -1207,6 +1204,13 @@ class ModelEditor {
 
     render () {
         if (!this.container.offsetParent) return;
+        // A part that was rebuilt or taken apart is gone from the scene: let go of it
+        const held = this.gizmo.object;
+        if (held) {
+            let top = held;
+            while (top.parent) top = top.parent;
+            if (top !== this.scene) this.gizmo.detach();
+        }
         this.orbit.update();
         if (!this.dirty) return;
         this.dirty = false;

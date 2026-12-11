@@ -16,7 +16,7 @@ import ModifierList from './modifier-list.jsx';
 import {AdjustPanel, ColorRow, MATERIAL_NAMES, Outliner, PlacePanel, SHAPE_NAMES, TexturePanel,
     tileFor} from './model-panels.jsx';
 import {NumberField, Row, Section, Select, Slider} from './fields.jsx';
-import {copyPart, exportModel, hasModel, makePart, modelFromObject, toPoly} from './model';
+import {copyPart, exportModel, hasModel, makePart, modelFromObject, separateMesh, toPoly} from './model';
 import {ACCEPT, importModels, isModel} from './import-model';
 import {droppedFiles, hasFiles, pickedFiles} from './gather-files';
 import {addModels, sureAboutMany} from './place-models';
@@ -450,14 +450,40 @@ const ModelView = ({target}) => {
         const name = uniqueName(groupNames(), 'Group');
         eachPicked(() => ({group: name}));
     };
-    const ungroup = () => {
+    /** Undo a group, or take an imported model apart into its pieces. */
+    const ungroup = async () => {
         const names = new Set(picks.map(p => p.group).filter(Boolean));
-        if (!names.size) return;
-        withParts(model.parts.map(p => {
-            if (!names.has(p.group)) return p;
-            const {group: was, ...rest} = p; // eslint-disable-line no-unused-vars
-            return rest;
-        }));
+        if (names.size) {
+            withParts(model.parts.map(p => {
+                if (!names.has(p.group)) return p;
+                const {group: was, ...rest} = p; // eslint-disable-line no-unused-vars
+                return rest;
+            }));
+            return;
+        }
+        const whole = picks.filter(p => p.kind === 'mesh');
+        if (!whole.length) {
+            setNote('Pick a group, or an imported model to take apart.');
+            return;
+        }
+        try {
+            const pieces = new Map();
+            for (const p of whole) {
+                const made = await separateMesh(p);
+                if (made) pieces.set(p.id, made);
+            }
+            if (!pieces.size) {
+                setNote('That model is already one piece.');
+                return;
+            }
+            const latest = api.current.model;
+            const parts = [].concat(...latest.parts.map(p => pieces.get(p.id) || [p]));
+            api.current.commit(Object.assign({}, latest, {parts}), {ids: [].concat(...Array.from(pieces.values())).map(p => p.id)});
+            const n = Array.from(pieces.values()).reduce((sum, list) => sum + list.length, 0);
+            print(`Took it apart into ${n} parts`);
+        } catch (e) {
+            setNote(e.message || String(e));
+        }
     };
     const renameGroup = (from, to) => {
         const name = uniqueName(groupNames().filter(g => g.name !== from), to);
@@ -872,7 +898,7 @@ const ModelView = ({target}) => {
         {label: 'Duplicate', key: 'Shift+D', onClick: duplicate, disabled: none},
         {label: 'Symmetrize', hint: 'Copy to the other side. "Left arm" becomes "Right arm".', onClick: symmetrize, disabled: none},
         {label: 'Group', key: 'Ctrl+G', onClick: group, disabled: few},
-        {label: 'Ungroup', key: 'Ctrl+Shift+G', onClick: ungroup, disabled: !picks.some(p => p.group)},
+        {label: 'Ungroup', key: 'Ctrl+Shift+G', onClick: ungroup, disabled: !picks.some(p => p.group || p.kind === 'mesh')},
         {label: 'Join', key: 'Ctrl+J', onClick: () => mergeParts(joinParts), disabled: few},
         '-',
         {label: 'Union', hint: 'Melt the picked parts into one', onClick: () => boolean('join'), disabled: few},

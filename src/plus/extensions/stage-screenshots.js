@@ -183,6 +183,17 @@ const createStageScreenshots = vm => {
                 }
             }
             if (!dataURL) return Promise.reject(new Error('Snapshot failed'));
+            // In a 3D project the world is drawn under the stage: put it in the picture too
+            let world = null;
+            if (vm.cozierWorldShot) {
+                const canvas = vm.cozierWorldShot();
+                if (canvas) {
+                    world = document.createElement('canvas');
+                    world.width = canvas.width;
+                    world.height = canvas.height;
+                    world.getContext('2d').drawImage(canvas, 0, 0);
+                }
+            }
             return loadImage(dataURL).then(image => {
                 const width = this.runtime.stageWidth * 2;
                 const height = this.runtime.stageHeight * 2;
@@ -191,6 +202,7 @@ const createStageScreenshots = vm => {
                 canvas.height = height;
                 const ctx = canvas.getContext('2d');
                 ctx.imageSmoothingQuality = 'high';
+                if (world) ctx.drawImage(world, 0, 0, width, height);
                 ctx.drawImage(image, 0, 0, width, height);
                 return canvas;
             });
@@ -225,8 +237,15 @@ const createStageScreenshots = vm => {
          * @returns {Promise} resolves when done
          */
         toCostume (target, name, switchTo) {
+            // One at a time: two scripts updating the same picture at once would swap the wrong costumes
+            const run = () => this.putCostume(target, name, switchTo);
+            this.queue = (this.queue || Promise.resolve()).then(run, run);
+            return this.queue;
+        }
+
+        putCostume (target, name, switchTo) {
             const shot = this.shots.get(String(name));
-            if (!shot || !target) return Promise.resolve();
+            if (!shot || !target || !this.runtime.targets.includes(target)) return Promise.resolve();
             const storage = this.runtime.storage;
             const costumeName = `${COSTUME_PREFIX}${name}`;
             return this.getPNG(shot).then(png => {
@@ -251,11 +270,17 @@ const createStageScreenshots = vm => {
                 const oldIndex = target.getCostumeIndexByName(costumeName);
                 return vm.addCostume(costume.md5, costume, target.id).then(() => {
                     // addCostume appends and selects the new costume
-                    if (oldIndex !== -1) {
-                        target.deleteCostume(oldIndex);
-                        target.reorderCostume(target.getCostumes().length - 1, oldIndex);
+                    const last = target.getCostumes().length - 1;
+                    if (oldIndex !== -1 && oldIndex !== last) {
+                        // Put the new picture where the old one was. Not with reorderCostume: the folders addon
+                        // changes it to work only for the sprite open in the editor.
+                        const made = target.sprite.costumes[last];
+                        target.sprite.deleteCostumeAt(last);
+                        target.sprite.deleteCostumeAt(oldIndex);
+                        made.name = costumeName; // it was added as "name2" while the old one was there
+                        target.sprite.addCostumeAt(made, oldIndex);
                     }
-                    const newIndex = target.getCostumeIndexByName(costumeName);
+                    const newIndex = oldIndex === -1 ? last : oldIndex;
                     if (switchTo) {
                         target.setCostume(newIndex);
                     } else {
@@ -275,12 +300,13 @@ const createStageScreenshots = vm => {
             return this.toCostume(util.target, args.NAME, false);
         }
 
-        switchBackdropToScreenshot (args, util) {
-            return this.toCostume(util.target, args.NAME, true);
+        // Backdrops belong to the stage, whichever sprite runs the block
+        switchBackdropToScreenshot (args) {
+            return this.toCostume(this.runtime.getTargetForStage(), args.NAME, true);
         }
 
-        addAsBackdrop (args, util) {
-            return this.toCostume(util.target, args.NAME, false);
+        addAsBackdrop (args) {
+            return this.toCostume(this.runtime.getTargetForStage(), args.NAME, false);
         }
 
         exists (args) {

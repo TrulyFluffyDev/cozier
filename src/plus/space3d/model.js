@@ -16,11 +16,12 @@ import {clone as cloneRigged} from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {fromTriangles, primitive, toTriangles} from './poly';
 import {helpersOf, meshWith} from './modifiers';
 import {applyTexture} from './textures';
-import {movesOf, rootMove, sample} from './rig';
+import {movesOf, rootMove, sample, uniqueName} from './rig';
 import {twinOf} from './bones';
 import {PER_POINT, autoWeights, weightsOf} from './skin';
 
-const MAX_EDIT = 6000; // triangles of an imported mesh that can be edited, and that physics follows exactly
+const MAX_EDIT = 6000; // triangles of an imported mesh that physics follows exactly
+const MAX_POLY = 60000; // triangles of an imported mesh that can be made editable
 
 let nextId = 1;
 const partId = () => `p${Date.now().toString(36)}${(nextId++).toString(36)}`;
@@ -496,6 +497,88 @@ const measure = partsGroup => {
     };
 };
 
+const pixelsOf = new WeakMap(); // texture -> {data, w, h}
+const SAMPLE = 256;
+const pixels = texture => {
+    if (pixelsOf.has(texture)) return pixelsOf.get(texture);
+    let found = null;
+    const image = texture.image;
+    if (image && image.width) {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.min(SAMPLE, image.width);
+        canvas.height = Math.min(SAMPLE, image.height);
+        const ctx = canvas.getContext('2d', {willReadFrequently: true});
+        try {
+            ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+            found = {data: ctx.getImageData(0, 0, canvas.width, canvas.height).data, w: canvas.width, h: canvas.height};
+        } catch (e) {
+            found = null; // a picture that can't be read back
+        }
+    }
+    pixelsOf.set(texture, found);
+    return found;
+};
+const wrap = v => v - Math.floor(v);
+const hex = (r, g, b) => {
+    // Near colors become one, so a painted model doesn't turn into thousands of colors
+    const q = v => Math.min(255, Math.round(Math.max(0, Math.min(1, v)) * 31) * 8.226);
+    return `#${[r, g, b].map(v => Math.round(q(v)).toString(16)
+        .padStart(2, '0')).join('')}`;
+};
+
+/** One color for every triangle of a loaded scene, in the order trianglesOf gives them: texture, vertex colors, color. */
+const faceColors = scene => {
+    const out = [];
+    const c = new THREE.Color();
+    scene.traverse(o => {
+        if (!o.isMesh || !o.geometry.attributes.position) return;
+        const g = o.geometry;
+        const index = g.index;
+        const n = (index ? index.count : g.attributes.position.count) / 3;
+        const uv = g.attributes.uv;
+        const tint = g.attributes.color;
+        const materials = [].concat(o.material);
+        const groups = Array.isArray(o.material) && g.groups.length ? g.groups : null;
+        const at = k => (index ? index.getX(k) : k);
+        for (let t = 0; t < n; t++) {
+            const group = groups && groups.find(x => t * 3 >= x.start && t * 3 < x.start + x.count);
+            const m = materials[group ? group.materialIndex : 0] || materials[0];
+            let [r, gg, b] = m && m.color ? [m.color.r, m.color.g, m.color.b] : [0.78, 0.8, 0.84];
+            const map = m && m.map && uv ? pixels(m.map) : null;
+            if (map) {
+                let u = 0;
+                let v = 0;
+                for (let k = 0; k < 3; k++) {
+                    u += uv.getX(at((t * 3) + k)) / 3;
+                    v += uv.getY(at((t * 3) + k)) / 3;
+                }
+                const px = Math.min(map.w - 1, Math.floor(wrap(u) * map.w));
+                const py = Math.min(map.h - 1, Math.floor((m.map.flipY ? 1 - wrap(v) : wrap(v)) * map.h));
+                const i = ((py * map.w) + px) * 4;
+                c.setRGB(map.data[i] / 255, map.data[i + 1] / 255, map.data[i + 2] / 255, THREE.SRGBColorSpace);
+                r *= c.r;
+                gg *= c.g;
+                b *= c.b;
+            } else if (tint && m && m.vertexColors) {
+                let [tr, tg, tb] = [0, 0, 0];
+                for (let k = 0; k < 3; k++) {
+                    const p = at((t * 3) + k);
+                    tr += tint.getX(p) / 3;
+                    tg += tint.getY(p) / 3;
+                    tb += tint.getZ(p) / 3;
+                }
+                r *= tr;
+                gg *= tg;
+                b *= tb;
+            }
+            // Working colors are linear, face colors are written like CSS ones
+            c.setRGB(r, gg, b).convertLinearToSRGB();
+            out.push(hex(c.r, c.g, c.b));
+        }
+    });
+    return out;
+};
+
 /**
  * The same part as a mesh you can edit point by point.
  * @param {object} part a shape or imported part
@@ -527,16 +610,16 @@ const toPoly = part => {
     const scene = meshOf(part);
     if (!scene) throw new Error('That model is still loading. Try again in a moment.');
     const tris = trianglesOf(scene, part.fit || 1, part.offset || [0, 0, 0]);
-    if (tris.length / 9 > MAX_EDIT) {
-        throw new Error(`That model has ${Math.round(tris.length / 9)} triangles. Up to ${MAX_EDIT} can be edited.`);
+    if (tris.length / 9 > MAX_POLY) {
+        throw new Error(`That model has ${Math.round(tris.length / 9)} triangles. Up to ${MAX_POLY} can be edited. ` +
+            'Make a lighter copy first, like with Decimate in Blender.');
     }
-    let color = '#c8cdd6';
-    scene.traverse(o => {
-        if (o.isMesh && o.material && o.material.color && color === '#c8cdd6') {
-            color = `#${o.material.color.getHexString()}`;
-        }
-    });
-    return Object.assign(common, {color, material: 'soft', smooth: false, mesh: fromTriangles(tris)});
+    // Its textures and colors stay on as face colors
+    const colors = faceColors(scene);
+    const counts = new Map();
+    colors.forEach(c => counts.set(c, (counts.get(c) || 0) + 1));
+    const color = Array.from(counts).sort((a, b) => b[1] - a[1])[0][0];
+    return Object.assign(common, {color, material: 'soft', smooth: false, mesh: fromTriangles(tris, colors)});
 };
 
 /* ---------- Files ---------- */
@@ -612,6 +695,57 @@ const exportModel = (object, format, model) => {
     return exportGlb(object, clips);
 };
 
+/**
+ * Take an imported model apart: one part for each mesh in it, each where it was. Null when it has only one, or when
+ * bones hold it together.
+ * @param {object} part an imported mesh part (loaded)
+ * @return {Promise<?object[]>} the new parts
+ */
+const separateMesh = async part => {
+    const scene = part.kind === 'mesh' && meshOf(part);
+    if (!scene) return null;
+    if (meshCache.get(part.id).rigged) throw new Error('A model with bones stays in one piece. Press Tab to edit it instead.');
+    const meshes = [];
+    scene.updateMatrixWorld(true);
+    scene.traverse(o => o.isMesh && o.geometry.attributes.position && meshes.push(o));
+    if (meshes.length < 2) return null;
+    const fit = part.fit || 1;
+    const offset = part.offset || [0, 0, 0];
+    const names = [];
+    const made = [];
+    for (const o of meshes) {
+        const alone = new THREE.Scene();
+        const copy = new THREE.Mesh(o.geometry, o.material);
+        o.matrixWorld.decompose(copy.position, copy.quaternion, copy.scale);
+        alone.add(copy);
+        const data = toBase64(await (await exportGlb(alone)).arrayBuffer());
+        // Each piece turns around its own middle
+        const box = new THREE.Box3().setFromObject(alone);
+        const middle = box.getCenter(new THREE.Vector3());
+        const own = middle.toArray();
+        const shift = new THREE.Vector3(...own.map((v, i) => (v - offset[i]) * fit))
+            .multiply(new THREE.Vector3(part.sx / 100, part.sy / 100, part.sz / 100))
+            .applyEuler(new THREE.Euler(rad(part.pitch), -rad(part.yaw), -rad(part.roll), 'YXZ'));
+        const tris = trianglesOf(alone, fit, own);
+        const hull = fromTriangles(tris);
+        if (tris.length / 9 > MAX_EDIT) hull.f = [];
+        const called = (o.name || o.parent.name || '').replace(/_\d+$/, '').replace(/_/g, ' ')
+            .trim()
+            .slice(0, 40);
+        const name = uniqueName(names, called || part.name);
+        names.push({name});
+        made.push(Object.assign({}, part, {id: partId(),
+            name,
+            data,
+            hull,
+            offset: own,
+            x: part.x + shift.x,
+            y: part.y + shift.y,
+            z: part.z + shift.z}));
+    }
+    return made;
+};
+
 /** A copy of a part with a new id (imported mesh data is shared text, so this stays cheap). */
 const copyPart = (part, patch) => {
     const copy = Object.assign({}, part, patch, {id: partId()});
@@ -634,6 +768,7 @@ export {
     finishRig,
     hasModel,
     makePart,
+    separateMesh,
     measure,
     meshGeometry,
     modelFromObject,

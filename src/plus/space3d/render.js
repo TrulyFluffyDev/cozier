@@ -392,6 +392,23 @@ const pickWith = (camera, ndcX, ndcY, meshes) => {
 
 /* ---------- Game view: drawn behind the 2D stage ---------- */
 
+/**
+ * The Game tab makes the stage bigger with a CSS transform. Clicks are measured on the bigger stage, but the renderer
+ * finds sprites by the stage's own size: scale them back, or buttons can't be clicked there.
+ * @param {object} renderer the stage's renderer
+ */
+const fixPicking = renderer => {
+    if (!renderer || renderer.cozierPicking) return;
+    renderer.cozierPicking = true;
+    const pick = renderer.pick;
+    renderer.pick = function (x, y, ...rest) {
+        const canvas = this.canvas;
+        const drawn = canvas.getBoundingClientRect().width;
+        const k = drawn ? canvas.clientWidth / drawn : 1;
+        return pick.call(this, x * k, y * k, ...rest);
+    };
+};
+
 class GameView {
     constructor (vm) {
         this.vm = vm;
@@ -449,6 +466,7 @@ class GameView {
     }
 
     attach () {
+        fixPicking(this.vm.renderer);
         const stageCanvas = this.vm.renderer && this.vm.renderer.canvas;
         const parent = stageCanvas && stageCanvas.parentElement;
         if (!parent) return false;
@@ -692,6 +710,12 @@ const start = (vm, subscribe) => {
     world = new World();
     game = new GameView(vm);
     vm.cozierPictureOf = pictureOf;
+    // Screenshots of a 3D project: the world, drawn right now so the picture can be read
+    vm.cozierWorldShot = () => {
+        if (getSpace() !== '3d' || game.hidden() || !game.attach()) return null;
+        game.render(0);
+        return game.canvas;
+    };
     applySpace();
     subscribe(applySpace);
     vm.runtime.on('PROJECT_LOADED', applySpace);

@@ -663,10 +663,13 @@ const paint = (mesh, faces, color) => {
 };
 
 /** Build a mesh from loose triangles (imported models): shared corners become one point. */
-const fromTriangles = positions => {
+/** A mesh from triangle corners; `colors` (one per triangle, or none) paints the faces. */
+const fromTriangles = (positions, colors) => {
     const f = [];
     for (let i = 0; i < positions.length / 3; i += 3) f.push([i, i + 1, i + 2]);
-    return weld({v: Array.from(positions, round), f}, 0.02);
+    const mesh = {v: Array.from(positions, round), f};
+    if (colors && colors.some(Boolean)) mesh.c = colors.slice(0, f.length);
+    return weld(mesh, 0.02);
 };
 
 /** Corner positions and normals for drawing. flat = one normal per face, else rounded shading. */

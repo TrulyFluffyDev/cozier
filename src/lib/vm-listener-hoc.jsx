@@ -34,6 +34,18 @@ let compileErrorCounter = 0;
  * @param {React.Component} WrappedComponent component to manage VM events for
  * @returns {React.Component} connected component with vm events bound to redux
  */
+/**
+ * @param {EventTarget} target where a key went
+ * @return {boolean} whether it is something you type text into
+ */
+const isTyping = target => {
+    if (!target || target === document || target === document.body || !target.tagName) return false;
+    if (target.isContentEditable) return true;
+    if (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return true;
+    if (target.tagName !== 'INPUT') return false;
+    return !['button', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'reset', 'image'].includes(target.type);
+};
+
 const vmListenerHOC = function (WrappedComponent) {
     class VMListener extends React.Component {
         constructor (props) {
@@ -157,8 +169,9 @@ const vmListenerHOC = function (WrappedComponent) {
             }
         }
         handleKeyDown (e) {
-            // Don't capture keys intended for Blockly inputs.
-            if (e.target !== document && e.target !== document.body) return;
+            // Don't capture keys intended for Blockly inputs, or for anything else you type in. Keys pressed after
+            // clicking a button or tab still go to the project, so a game keeps moving.
+            if (isTyping(e.target)) return;
 
             const key = (!e.key || e.key === 'Dead') ? e.keyCode : e.key;
             this.props.vm.postIOData('keyboard', {

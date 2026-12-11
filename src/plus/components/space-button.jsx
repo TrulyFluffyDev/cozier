@@ -20,9 +20,9 @@ const SPACES = [
 // Loaded when it's used
 const openShooter = (vm, untouched) => {
     // eslint-disable-next-line no-alert
-    if (!untouched && !window.confirm('Replace this project with the first-person shooter? Anything not saved is lost.')) return;
-    import(/* webpackChunkName: "cozier-3d-example" */ '../space3d/example-fps')
-        .then(({makeShooter}) => makeShooter(vm));
+    if (!untouched && !window.confirm('Replace this project with the extraction shooter? Anything not saved is lost.')) return;
+    import(/* webpackChunkName: "cozier-3d-example" */ '../space3d/example-extraction')
+        .then(({makeExtraction}) => makeExtraction(vm));
 };
 
 const SpaceButton = ({className, vm, untouched}) => {
@@ -86,7 +86,7 @@ const SpaceButton = ({className, vm, untouched}) => {
                         }}
                     >
                         <span className={styles.spaceText}>{'Example'}</span>
-                        <span>{'First-person shooter'}</span>
+                        <span>{'Extraction shooter'}</span>
                     </button>
                 </div>
             ) : null}
