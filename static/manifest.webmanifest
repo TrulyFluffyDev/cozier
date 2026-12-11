@@ -14,7 +14,7 @@
       "sizes": "512x512"
     }
   ],
-  "start_url": "editor",
+  "start_url": "editor.html",
   "background_color": "#161a22",
   "display": "standalone",
   "theme_color": "#161a22"

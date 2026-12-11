@@ -12,7 +12,7 @@ const postcssVars = require('postcss-simple-vars');
 const postcssImport = require('postcss-import');
 
 const STATIC_PATH = process.env.STATIC_PATH || '/static';
-const {APP_NAME, APP_FULL_NAME} = require('./src/lib/brand');
+const {APP_NAME, APP_FULL_NAME, SOURCE_URL} = require('./src/lib/brand');
 
 const root = process.env.ROOT || '';
 if (root.length > 0 && !root.endsWith('/')) {
@@ -22,7 +22,8 @@ if (root.length > 0 && !root.endsWith('/')) {
 const htmlWebpackPluginCommon = {
     root: root,
     meta: JSON.parse(process.env.EXTRA_META || '{}'),
-    APP_NAME
+    APP_NAME,
+    SOURCE_URL
 };
 
 // When this changes, the path for all JS files will change, bypassing any HTTP caches
@@ -162,13 +163,19 @@ module.exports = [
         module: {
             rules: base.module.rules.concat([
                 {
-                    test: /\.(svg|png|wav|mp3|gif|jpg|woff2|hex)$/,
+                    test: /\.(svg|png|wav|mp3|gif|jpg|hex)$/,
                     loader: 'url-loader',
                     options: {
                         limit: 2048,
                         outputPath: 'static/assets/',
                         esModule: false
                     }
+                },
+                {
+                    // Always needed, and the downloaded version can't fetch files: it runs without a server
+                    test: /\.woff2$/,
+                    loader: 'url-loader',
+                    options: {esModule: false}
                 }
             ])
         },
@@ -186,6 +193,7 @@ module.exports = [
                 'process.env.DEBUG': Boolean(process.env.DEBUG),
                 'process.env.ENABLE_SERVICE_WORKER': JSON.stringify(process.env.ENABLE_SERVICE_WORKER || ''),
                 'process.env.ROOT': JSON.stringify(root),
+                'process.env.SOURCE_URL': JSON.stringify(SOURCE_URL),
                 'process.env.ROUTING_STYLE': JSON.stringify(process.env.ROUTING_STYLE || 'filehash'),
                 'process.env.ENABLE_WINDCHIMES': JSON.stringify(process.env.ENABLE_WINDCHIMES || '')
             }),
@@ -252,7 +260,9 @@ module.exports = [
         ])
     })
 ].concat(
-    process.env.NODE_ENV === 'production' || process.env.BUILD_MODE === 'dist' ? (
+    // BUILD_MODE=site makes only the website
+    // eslint-disable-next-line max-len
+    (process.env.NODE_ENV === 'production' && process.env.BUILD_MODE !== 'site') || process.env.BUILD_MODE === 'dist' ? (
         // export as library
         defaultsDeep({}, base, {
             target: 'web',

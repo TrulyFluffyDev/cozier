@@ -33,7 +33,7 @@ import {toggleFocus} from '../../plus/look';
 import {getSpace, setPendingSpace} from '../../plus/space3d/state';
 import SpaceButton from '../../plus/components/space-button.jsx';
 import cozierLogo from '../../plus/assets/cozier-logo.png';
-import {APP_NAME, APP_FULL_NAME} from '../../lib/brand.js';
+import {APP_NAME, APP_FULL_NAME, SOURCE_URL} from '../../lib/brand.js';
 
 const MOD_KEY = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
 const openCommandPalette = () => setPlusState({paletteOpen: true});
@@ -217,7 +217,7 @@ const MenuItemLink = props => (
 
 MenuItemLink.propTypes = {
     children: PropTypes.node.isRequired,
-    href: PropTypes.string.isRequired
+    href: PropTypes.string
 };
 
 class MenuBar extends React.Component {
@@ -553,14 +553,14 @@ class MenuBar extends React.Component {
                                     place={this.props.isRtl ? 'left' : 'right'}
                                 >
                                     <MenuSection>
-                                        <MenuItemLink href="https://scratch.mit.edu/users/GarboMuffin/#comments">
+                                        <MenuItemLink href={SOURCE_URL ? `${SOURCE_URL}/issues` : null}>
                                             <FormattedMessage
                                                 defaultMessage="Some scripts encountered errors."
                                                 description="Link in error menu"
                                                 id="tw.menuBar.reportError1"
                                             />
                                         </MenuItemLink>
-                                        <MenuItemLink href="https://scratch.mit.edu/users/GarboMuffin/#comments">
+                                        <MenuItemLink href={SOURCE_URL ? `${SOURCE_URL}/issues` : null}>
                                             <FormattedMessage
                                                 defaultMessage="This is a bug. Please report it."
                                                 description="Link in error menu"

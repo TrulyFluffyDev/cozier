@@ -20,6 +20,7 @@ import React from 'react';
 import {connect} from 'react-redux';
 import {compose} from 'redux';
 import {FormattedMessage, defineMessages, injectIntl, intlShape} from 'react-intl';
+import {setPlayer} from '../reducers/mode';
 import {getIsLoading} from '../reducers/project-state.js';
 import AppStateHOC from '../lib/app-state-hoc.jsx';
 import ErrorBoundaryHOC from '../lib/error-boundary-hoc.jsx';
@@ -42,9 +43,12 @@ import AddonChannels from '../addons/channels';
 import {loadServiceWorker} from './load-service-worker';
 import runAddons from '../addons/entry';
 import InvalidEmbed from '../components/tw-invalid-embed/invalid-embed.jsx';
-import {APP_NAME, APP_FULL_NAME} from '../lib/brand.js';
+import {APP_NAME, APP_FULL_NAME, SOURCE_URL} from '../lib/brand.js';
 
 import styles from './interface.css';
+
+// The downloaded version runs from the files themselves and doesn't need to offer itself
+const isDownloaded = location.protocol === 'file:';
 
 const isInvalidEmbed = window.parent !== window;
 
@@ -128,10 +132,6 @@ const Footer = () => (
                     </a>
                 </div>
                 <div className={styles.footerSection}>
-                    <a href="https://desktop.turbowarp.org/">
-                        {/* Do not translate */}
-                        {'TurboWarp Desktop'}
-                    </a>
                     <a href="https://packager.turbowarp.org/">
                         {/* Do not translate */}
                         {'TurboWarp Packager'}
@@ -159,14 +159,14 @@ const Footer = () => (
                     </a>
                 </div>
                 <div className={styles.footerSection}>
-                    <a href="https://scratch.mit.edu/users/GarboMuffin/#comments">
+                    {SOURCE_URL && <a href={`${SOURCE_URL}/issues`}>
                         <FormattedMessage
                             defaultMessage="Feedback & Bugs"
                             description="Link to feedback/bugs page"
                             id="tw.feedback"
                         />
-                    </a>
-                    <a href="https://github.com/TurboWarp/">
+                    </a>}
+                    <a href={SOURCE_URL || 'https://github.com/TurboWarp/scratch-gui'}>
                         <FormattedMessage
                             defaultMessage="Source Code"
                             description="Link to source code"
@@ -190,11 +190,18 @@ class Interface extends React.Component {
     constructor (props) {
         super(props);
         this.handleUpdateProjectTitle = this.handleUpdateProjectTitle.bind(this);
+        this.handleOpenEditor = this.handleOpenEditor.bind(this);
     }
     componentDidUpdate (prevProps) {
         if (prevProps.isLoading && !this.props.isLoading) {
             loadServiceWorker();
         }
+    }
+    handleOpenEditor (e) {
+        if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+        // Same page, so the project that is open stays open
+        e.preventDefault();
+        this.props.onOpenEditor();
     }
     handleUpdateProjectTitle (title, isDefault) {
         if (isDefault || !title) {
@@ -217,6 +224,7 @@ class Interface extends React.Component {
             isLoading,
             isPlayerOnly,
             isRtl,
+            onOpenEditor,
             projectId,
             /* eslint-enable no-unused-vars */
             ...props
@@ -261,6 +269,23 @@ class Interface extends React.Component {
                         <React.Fragment>
                             {isBrowserSupported() ? null : (
                                 <BrowserModal isRtl={isRtl} />
+                            )}
+                            {isDownloaded ? null : (
+                                <div className={styles.start}>
+                                    <a
+                                        className={styles.startMain}
+                                        href="editor.html"
+                                        onClick={this.handleOpenEditor}
+                                    >
+                                        {'Open the editor'}
+                                    </a>
+                                    <a
+                                        download
+                                        href="download/Cozier.zip"
+                                    >
+                                        {'Download'}
+                                    </a>
+                                </div>
                             )}
                             <div className={styles.section}>
                                 <ProjectInput />
@@ -319,6 +344,7 @@ Interface.propTypes = {
     isLoading: PropTypes.bool,
     isPlayerOnly: PropTypes.bool,
     isRtl: PropTypes.bool,
+    onOpenEditor: PropTypes.func,
     projectId: PropTypes.string
 };
 
@@ -333,7 +359,9 @@ const mapStateToProps = state => ({
     projectId: state.scratchGui.projectState.projectId
 });
 
-const mapDispatchToProps = () => ({});
+const mapDispatchToProps = dispatch => ({
+    onOpenEditor: () => dispatch(setPlayer(false))
+});
 
 const ConnectedInterface = injectIntl(connect(
     mapStateToProps,
