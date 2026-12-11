@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {primitive} from '../src/plus/space3d/poly.js';
 import {hitBy, inHitbox, jump, move, raycast, simulate, touching} from '../src/plus/space3d/physics.js';
 import {normalizeObject, rt, updateWorld} from '../src/plus/space3d/state.js';
 
@@ -231,6 +232,28 @@ test('a mesh collides with its own surface', () => {
     w.run(60);
     near(w.o('A').y, 70);
     near(w.o('B').y, 20);
+});
+
+test('modifiers count for physics: things fall through a hole that another part cuts', () => {
+    const place = {x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, sx: 100, sy: 100, sz: 100};
+    const slab = Object.assign({}, place, {id: 'slab', kind: 'poly', mesh: primitive('box'), sx: 400, sy: 20, sz: 400});
+    const drill = Object.assign({}, place, {id: 'drill', kind: 'shape', shape: 'cylinder', x: 100});
+    const floor = mods => ({y: 200,
+        model: {rev: 1, parts: [Object.assign({}, slab, {mods}), drill], size: [400, 20, 400], center: [0, 0, 0]}});
+    const ball = {shape: 'sphere', body: 'dynamic', sx: 40, sy: 40, sz: 40, y: 300};
+    const w = world({Ground: GROUND,
+        Floor: floor([{type: 'boolean', op: 'cut', with: 'drill', on: true}]),
+        A: Object.assign({}, ball, {x: 100}),
+        B: Object.assign({}, ball, {x: -100})});
+    w.run(90);
+    near(w.o('A').y, 20); // through the hole, down to the ground
+    near(w.o('B').y, 230); // on the slab
+    // Switched off, the drill is an ordinary part again
+    const solid = world({Ground: GROUND,
+        Floor: floor([{type: 'boolean', op: 'cut', with: 'drill', on: false}]),
+        A: Object.assign({}, ball, {x: 100, y: 400})});
+    solid.run(90);
+    near(solid.o('A').y, 270);
 });
 
 test('custom speeds and gravity', () => {

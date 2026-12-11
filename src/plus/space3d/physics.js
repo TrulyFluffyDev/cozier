@@ -15,7 +15,8 @@
  * - none: just there to look at
  */
 import {getSpace, getWorld, isPlaying, objectTargets, rt} from './state';
-import {POINT, SKIN, colliderOf, cross, dot, hitboxCollider, rad, separate, sweep, touches} from './collide';
+import {POINT, SKIN, colliderOf, hitboxCollider, separate, sweep, touches} from './collide';
+import {cross, dot, rad} from './math';
 
 const BASE_GRAVITY = 1800;
 const MAX_SPEED = 12000;

@@ -2,14 +2,28 @@
  * Polygon meshes for the Model workspace, and everything you can do to them.
  *
  * A mesh is `{v: [x, y, z, ...], f: [[i, j, k, ...], ...]}`: corner points, and faces listing their
- * corners counter-clockwise seen from outside. Every operation returns a new mesh (undo and the
+ * corners counter-clockwise seen from outside. Faces with their own color have it in `c` (same order as `f`, the
+ * rest use the part's color). Every operation returns a new mesh (undo and the
  * physics cache rely on that) and, where it makes sense, what to select next.
  */
-import {add, cross, dot, faceNormal, length, normalize, scale, sub, triangulate} from './collide';
+import {add, cross, dot, faceNormal, length, normalize, scale, sub, triangulate} from './math';
 
 const round = v => Math.round(v * 1000) / 1000;
 const point = (mesh, i) => [mesh.v[i * 3], mesh.v[(i * 3) + 1], mesh.v[(i * 3) + 2]];
-const copy = mesh => ({v: mesh.v.slice(), f: mesh.f.map(f => f.slice())});
+const colorOf = (mesh, k) => (mesh.c && mesh.c[k]) || null;
+/** Add a face, with a color if it has one. */
+const addFace = (mesh, f, color) => {
+    if (color) {
+        if (!mesh.c) mesh.c = [];
+        mesh.c[mesh.f.length] = color;
+    }
+    mesh.f.push(f);
+};
+const withColors = (next, mesh) => {
+    if (mesh.c) next.c = mesh.c.slice();
+    return next;
+};
+const copy = mesh => withColors({v: mesh.v.slice(), f: mesh.f.map(f => f.slice())}, mesh);
 const count = mesh => mesh.v.length / 3;
 const push = (mesh, p) => {
     mesh.v.push(round(p[0]), round(p[1]), round(p[2]));
@@ -46,7 +60,18 @@ const tidy = mesh => {
         }
         face[n] = map[i];
     }));
-    return {mesh: {v, f}, map, faces: from};
+    const next = {v, f};
+    if (mesh.c && mesh.c.some(Boolean)) next.c = from.map(k => colorOf(mesh, k));
+    return {mesh: next, map, faces: from};
+};
+
+/** Only some of the faces (and the points they use). */
+const keepFaces = (mesh, keep) => {
+    const next = {v: mesh.v, f: []};
+    mesh.f.forEach((f, k) => {
+        if (keep(f, k)) addFace(next, f.slice(), colorOf(mesh, k));
+    });
+    return tidy(next).mesh;
 };
 
 /* ---------- Starting shapes (same size and proportions as the simple shapes) ---------- */
@@ -157,7 +182,7 @@ const outline = (mesh, faces) => {
         const b = mesh.f[k][(i + 1) % mesh.f[k].length];
         const key = edgeKey(a, b);
         if (seen.has(key)) seen.set(key, null);
-        else seen.set(key, [a, b]);
+        else seen.set(key, [a, b, k]);
     }));
     return Array.from(seen.values()).filter(Boolean);
 };
@@ -175,7 +200,7 @@ const extrudeFaces = (mesh, picked, distance = 0) => {
             return twin.get(i);
         });
     });
-    border.forEach(([a, b]) => next.f.push([a, b, twin.get(b), twin.get(a)]));
+    border.forEach(([a, b, k]) => addFace(next, [a, b, twin.get(b), twin.get(a)], colorOf(mesh, k)));
     const t = tidy(next);
     return {mesh: t.mesh, faces: new Set(faces.map(k => t.faces.indexOf(k)).filter(k => k >= 0)), normal};
 };
@@ -215,7 +240,7 @@ const insetFaces = (mesh, picked, amount = 0.25) => {
         next.f[n] = inner;
         f.forEach((a, i) => {
             const j = (i + 1) % f.length;
-            next.f.push([a, f[j], inner[j], inner[i]]);
+            addFace(next, [a, f[j], inner[j], inner[i]], colorOf(mesh, n));
         });
     });
     return {mesh: next, faces: new Set(picked)};
@@ -240,80 +265,228 @@ const subdivide = (mesh, picked) => {
                 const m = middle.get(edgeKey(a, f[(i + 1) % f.length]));
                 if (typeof m === 'number') face.push(m);
             });
-            next.f.push(face);
+            addFace(next, face, colorOf(mesh, k));
             return;
         }
         const c = push(next, centerOf(mesh, f));
         f.forEach((a, i) => {
             const before = f[(i + f.length - 1) % f.length];
             made.add(next.f.length);
-            next.f.push([a, middle.get(edgeKey(a, f[(i + 1) % f.length])), c, middle.get(edgeKey(before, a))]);
+            addFace(next, [a, middle.get(edgeKey(a, f[(i + 1) % f.length])), c, middle.get(edgeKey(before, a))],
+                colorOf(mesh, k));
         });
     });
     return {mesh: next, faces: made};
 };
 
-/** Cut a ring of four-sided faces in half, starting from one edge. at: 0..1 along the edge. */
-const loopCut = (mesh, key, at = 0.5) => {
-    const byEdge = new Map();
+/** Faces on each side of every edge. */
+const edgeFaces = mesh => {
+    const map = new Map();
     mesh.f.forEach((f, k) => f.forEach((a, i) => {
         const e = edgeKey(a, f[(i + 1) % f.length]);
-        if (!byEdge.has(e)) byEdge.set(e, []);
-        byEdge.get(e).push(k);
+        if (!map.has(e)) map.set(e, []);
+        map.get(e).push(k);
     }));
+    return map;
+};
+
+/** The strip of four-sided faces that crosses an edge: its rungs ([p, q], p always on the same side) and faces. */
+const strip = (mesh, key) => {
+    const byEdge = edgeFaces(mesh);
     if (!byEdge.has(key)) return null;
-    const next = copy(mesh);
-    const cuts = new Map(); // edge -> new point
-    const cutFaces = new Set();
-    const cut = (a, b) => {
-        const e = edgeKey(a, b);
-        if (!cuts.has(e)) {
-            cuts.set(e, push(next, add(scale(point(mesh, a), 1 - at), scale(point(mesh, b), at))));
-        }
-    };
+    const rungs = new Map(); // edge -> [p, q]
+    const faces = new Set();
     const walk = (a, b) => {
-        // Points a and b stay on their own side all the way round
         let [p, q] = [a, b];
         let from = -1;
         for (;;) {
-            cut(p, q);
+            const e = edgeKey(p, q);
+            if (!rungs.has(e)) rungs.set(e, [p, q]);
             const here = from;
-            const face = byEdge.get(edgeKey(p, q)).find(k => k !== here && !cutFaces.has(k) && mesh.f[k].length === 4);
+            const face = byEdge.get(e).find(k => k !== here && !faces.has(k) && mesh.f[k].length === 4);
             if (typeof face !== 'number') return;
-            cutFaces.add(face);
+            faces.add(face);
             const f = mesh.f[face];
             const i = f.indexOf(p);
-            const beside = f[(i + 1) % 4] === q ? [f[(i + 3) % 4], f[(i + 2) % 4]] : [f[(i + 1) % 4], f[(i + 2) % 4]];
-            [p, q] = beside;
+            [p, q] = f[(i + 1) % 4] === q ? [f[(i + 3) % 4], f[(i + 2) % 4]] : [f[(i + 1) % 4], f[(i + 2) % 4]];
             from = face;
         }
     };
     const [a, b] = edgeOf(key);
     walk(a, b);
     walk(a, b);
+    return {rungs, faces};
+};
+
+/**
+ * Cut a strip of four-sided faces, starting from one edge.
+ * @param {object} mesh the mesh
+ * @param {string} key the edge
+ * @param {number} at where a single cut goes, 0 to 1 along the edge
+ * @param {number} cuts how many cuts (more than one are spread evenly)
+ * @return {?{mesh: object, edges: Set}} the new mesh and the new ring
+ */
+const loopCut = (mesh, key, at = 0.5, cuts = 1) => {
+    const ring = strip(mesh, key);
+    if (!ring) return null;
+    const next = {v: mesh.v.slice(), f: []};
+    const made = new Map(); // edge -> {p, list}
+    ring.rungs.forEach(([p, q], e) => {
+        const list = [];
+        for (let i = 1; i <= cuts; i++) {
+            const t = cuts === 1 ? at : i / (cuts + 1);
+            list.push(push(next, add(scale(point(mesh, p), 1 - t), scale(point(mesh, q), t))));
+        }
+        made.set(e, {p, list});
+    });
+    /** New points between two corners, in that order. */
+    const between = (p, q) => {
+        const m = made.get(edgeKey(p, q));
+        if (!m) return [];
+        return m.p === p ? m.list : m.list.slice().reverse();
+    };
     const edges = new Set();
-    const result = [];
-    next.f.forEach((f, k) => {
-        if (cutFaces.has(k)) {
-            const i = [0, 1].find(n => cuts.has(edgeKey(f[n], f[n + 1])) &&
-                cuts.has(edgeKey(f[n + 2], f[(n + 3) % 4])));
-            const m1 = cuts.get(edgeKey(f[i], f[i + 1]));
-            const m2 = cuts.get(edgeKey(f[i + 2], f[(i + 3) % 4]));
-            result.push([f[i], m1, m2, f[(i + 3) % 4]], [m1, f[i + 1], f[i + 2], m2]);
-            edges.add(edgeKey(m1, m2));
+    mesh.f.forEach((f, k) => {
+        if (ring.faces.has(k)) {
+            const i = [0, 1].find(n => made.has(edgeKey(f[n], f[n + 1])) &&
+                made.has(edgeKey(f[n + 2], f[(n + 3) % 4])));
+            const [p, q, r, o] = [f[i], f[i + 1], f[i + 2], f[(i + 3) % 4]];
+            const near = [p, ...between(p, q), q];
+            const far = [o, ...between(o, r), r];
+            for (let n = 0; n < near.length - 1; n++) {
+                addFace(next, [near[n], near[n + 1], far[n + 1], far[n]], colorOf(mesh, k));
+                if (n) edges.add(edgeKey(near[n], far[n]));
+            }
             return;
         }
-        // The ring ended here: keep the face whole, with the extra point on its edge
+        // The ring ended here: keep the face whole, with the extra points on its edge
         const face = [];
-        f.forEach((p, n) => {
-            face.push(p);
-            const m = cuts.get(edgeKey(p, f[(n + 1) % f.length]));
-            if (typeof m === 'number') face.push(m);
-        });
-        result.push(face);
+        f.forEach((p, n) => face.push(p, ...between(p, f[(n + 1) % f.length])));
+        addFace(next, face, colorOf(mesh, k));
     });
-    next.f = result;
     return {mesh: next, edges};
+};
+
+/** The line of edges an edge belongs to, all the way round if it can ("a,b" keys). */
+const loopOf = (mesh, key) => {
+    const byEdge = edgeFaces(mesh);
+    if (!byEdge.has(key)) return new Set();
+    const around = new Map(); // point -> its edges
+    byEdge.forEach((faces, e) => edgeOf(e).forEach(i => {
+        if (!around.has(i)) around.set(i, []);
+        around.get(i).push(e);
+    }));
+    const open = e => byEdge.get(e).length === 1;
+    const found = new Set([key]);
+    const step = (e, i) => {
+        const others = around.get(i).filter(x => x !== e);
+        const mine = byEdge.get(e);
+        if (open(e)) return others.find(open); // along the rim
+        const across = others.filter(x => !byEdge.get(x).some(k => mine.includes(k)));
+        if (around.get(i).length === 4) return across.length === 1 ? across[0] : null;
+        // Around a lid (a face with many corners, like the end of a cylinder)
+        const lid = mine.find(k => mesh.f[k].length > 4);
+        return typeof lid === 'number' ? others.find(x => byEdge.get(x).includes(lid)) : null;
+    };
+    edgeOf(key).forEach(start => {
+        let e = key;
+        let i = start;
+        for (;;) {
+            e = step(e, i);
+            if (!e || found.has(e)) return;
+            found.add(e);
+            i = edgeOf(e).find(x => x !== i); // eslint-disable-line no-loop-func
+        }
+    });
+    return found;
+};
+
+/** Put directed edges [a, b] in order. Returns the closed rings, or null if some don't close. */
+const ringsOf = edges => {
+    const next = new Map();
+    for (const [a, b] of edges) {
+        if (next.has(a)) return null;
+        next.set(a, b);
+    }
+    const rings = [];
+    while (next.size) {
+        const start = next.keys().next().value;
+        const ring = [];
+        let i = start;
+        while (next.has(i)) {
+            ring.push(i);
+            const to = next.get(i);
+            next.delete(i);
+            i = to;
+        }
+        if (i !== start) return null;
+        rings.push(ring);
+    }
+    return rings;
+};
+
+/**
+ * Join two groups of faces with a tube (a hole through a solid, or a bridge between two parts of the
+ * mesh), or close the gap between two open rims.
+ */
+const bridge = (mesh, mode, picked) => {
+    let base = mesh;
+    let edges;
+    if (mode === 'face') {
+        const faces = Array.from(picked).filter(k => mesh.f[k]);
+        edges = outline(mesh, faces);
+        base = {v: mesh.v, f: []};
+        mesh.f.forEach((f, k) => {
+            if (!picked.has(k)) addFace(base, f.slice(), colorOf(mesh, k));
+        });
+    } else {
+        const points = pointsOf(mesh, mode, picked);
+        const all = new Set(mode === 'edge' ? picked : edgesOf(mesh).filter(k => edgeOf(k).every(i => points.has(i))));
+        edges = outline(mesh, mesh.f.map((f, k) => k)).filter(([a, b]) => all.has(edgeKey(a, b)))
+            .map(([a, b]) => [b, a]); // the new walls run the other way
+    }
+    const rings = ringsOf(edges);
+    if (!rings || rings.length !== 2) return null;
+    const one = rings[0];
+    let two = rings[1].slice().reverse();
+    const [n, m] = [one.length, two.length];
+    const p = i => point(mesh, i);
+    const gap = (i, j) => length(sub(p(i), p(j)));
+    // Turn the second ring so matching points are as close as possible
+    let best = Infinity;
+    let turn = 0;
+    for (let t = 0; t < m; t++) {
+        let sum = 0;
+        for (let i = 0; i < n; i++) sum += gap(one[i], two[(t + Math.round(i * m / n)) % m]);
+        if (sum < best - 1e-6) {
+            best = sum;
+            turn = t;
+        }
+    }
+    two = two.slice(turn).concat(two.slice(0, turn));
+    const next = copy(base);
+    const faces = new Set();
+    const wall = f => {
+        faces.add(next.f.length);
+        addFace(next, f);
+    };
+    if (n === m) {
+        for (let i = 0; i < n; i++) wall([one[i], one[(i + 1) % n], two[(i + 1) % n], two[i]]);
+    } else {
+        let i = 0;
+        let j = 0;
+        while (i < n || j < m) {
+            if (j >= m || (i < n && (i + 1) / n <= (j + 1) / m)) {
+                wall([one[i % n], one[(i + 1) % n], two[j % m]]);
+                i++;
+            } else {
+                wall([one[i % n], two[(j + 1) % m], two[j % m]]);
+                j++;
+            }
+        }
+    }
+    const t = tidy(next);
+    return {mesh: t.mesh, faces: new Set(t.faces.map((k, i) => (faces.has(k) ? i : -1)).filter(i => i >= 0))};
 };
 
 /** Delete faces, or everything touching some points or edges. */
@@ -324,7 +497,7 @@ const remove = (mesh, mode, picked) => {
         if (mode === 'vertex') return f.some(i => picked.has(i));
         return f.some((a, i) => picked.has(edgeKey(a, f[(i + 1) % f.length])));
     };
-    return tidy({v: mesh.v, f: mesh.f.filter((f, k) => !gone(k)).map(f => f.slice())}).mesh;
+    return keepFaces(mesh, (f, k) => !gone(k));
 };
 
 /** Join points into one, at their middle. */
@@ -350,14 +523,14 @@ const weld = (mesh, near = 0.01) => {
         if (!seen.has(key)) seen.set(key, i);
         to.push(seen.get(key));
     }
-    return tidy({v: mesh.v, f: mesh.f.map(f => f.map(i => to[i]))}).mesh;
+    return tidy(withColors({v: mesh.v, f: mesh.f.map(f => f.map(i => to[i]))}, mesh)).mesh;
 };
 
 /** Turn faces inside out (all of them when nothing is picked). */
-const flip = (mesh, picked) => ({
+const flip = (mesh, picked) => withColors({
     v: mesh.v.slice(),
     f: mesh.f.map((f, k) => (!picked || !picked.size || picked.has(k) ? f.slice().reverse() : f.slice()))
-});
+}, mesh);
 
 /** Make a face out of the picked points. */
 const fill = (mesh, points) => {
@@ -423,13 +596,62 @@ const smooth = (mesh, points, amount = 0.5) => {
 
 /** Move points with a function from old to new position. */
 const transform = (mesh, points, fn) => {
-    const next = {v: mesh.v.slice(), f: mesh.f};
+    const next = withColors({v: mesh.v.slice(), f: mesh.f}, mesh);
     points.forEach(i => {
         const p = fn(point(mesh, i));
         next.v[i * 3] = round(p[0]);
         next.v[(i * 3) + 1] = round(p[1]);
         next.v[(i * 3) + 2] = round(p[2]);
     });
+    return next;
+};
+
+/** How much each point follows a soft move: 1 for the picked ones, fading to 0 at `reach`. */
+const softWeights = (mesh, points, reach) => {
+    const weights = new Map();
+    points.forEach(i => weights.set(i, 1));
+    if (!(reach > 0)) return weights;
+    const from = Array.from(points).map(i => point(mesh, i));
+    for (let i = 0; i < count(mesh); i++) {
+        if (weights.has(i)) continue;
+        const p = point(mesh, i);
+        let best = Infinity;
+        for (const q of from) {
+            const d = ((p[0] - q[0]) ** 2) + ((p[1] - q[1]) ** 2) + ((p[2] - q[2]) ** 2);
+            if (d < best) best = d;
+        }
+        const t = 1 - (Math.sqrt(best) / reach);
+        if (t > 0) weights.set(i, t * t * (3 - (2 * t)));
+    }
+    return weights;
+};
+
+/**
+ * Move points by their weights.
+ * @param {object} mesh the mesh
+ * @param {Map<number, number>} weights how much each point follows (0 to 1)
+ * @param {function(number[]): number[]} fn old position to new position
+ * @param {number[]} stuck axes whose middle points stay on the middle (0 = x, 1 = y, 2 = z)
+ * @return {object} the new mesh
+ */
+const moveWeighted = (mesh, weights, fn, stuck = []) => {
+    const next = withColors({v: mesh.v.slice(), f: mesh.f}, mesh);
+    weights.forEach((w, i) => {
+        const p = point(mesh, i);
+        const q = fn(p);
+        for (let a = 0; a < 3; a++) {
+            if (Math.abs(p[a]) < 0.01 && stuck.includes(a)) continue;
+            next.v[(i * 3) + a] = round(p[a] + ((q[a] - p[a]) * w));
+        }
+    });
+    return next;
+};
+
+/** Color some faces (null: back to the part's color). */
+const paint = (mesh, faces, color) => {
+    const c = mesh.f.map((f, k) => (faces.has(k) ? color : colorOf(mesh, k)));
+    const next = {v: mesh.v, f: mesh.f};
+    if (c.some(Boolean)) next.c = c;
     return next;
 };
 
@@ -463,10 +685,14 @@ const toTriangles = (mesh, rounded) => {
 };
 
 export {
+    addFace,
     average,
+    bridge,
     centerOf,
+    colorOf,
     convertSelection,
     count,
+    edgeFaces,
     edgeKey,
     edgeOf,
     edgesOf,
@@ -476,16 +702,26 @@ export {
     flip,
     fromTriangles,
     insetFaces,
+    keepFaces,
     loopCut,
+    loopOf,
     mergePoints,
+    moveWeighted,
+    outline,
+    paint,
     point,
     pointsOf,
     primitive,
+    push,
     remove,
+    ringsOf,
     smooth,
+    softWeights,
+    strip,
     subdivide,
     tidy,
     toTriangles,
     transform,
-    weld
+    weld,
+    withColors
 };

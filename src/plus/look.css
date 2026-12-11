@@ -1,15 +1,9 @@
 /*
- * "Cozier look": an optional refresh of the whole workspace in the style of a focused creative tool.
- * Dark frame, docked panels with small corners and 1px lines, underlined tabs, system type. Scratch's layout and blocks stay exactly where they are.
+ * "Cozier look": the whole workspace as a developer tool, the same as the 3D editor.
+ * Flat panels that touch, one thin line between them, 28px bars, text tabs, system type.
+ * Scratch's layout and blocks stay exactly where they are.
  * Turned on/off in Settings. !important is needed because theme colors are set inline on <html>.
  */
-
-@font-face {
-    font-family: "Cozier Outfit";
-    src: url("./assets/fonts/Outfit-Variable.woff2") format("woff2");
-    font-weight: 100 900;
-    font-display: swap;
-}
 
 :global(html.cozier-look.cozier-dark) {
     --cz-frame: #08090b;
@@ -79,217 +73,693 @@
     font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
 }
 
-/* ---------- Frame: panels float on the frame with small gaps ---------- */
+/* ---------- Frame: docked panels, one line between them ---------- */
 :global(html.cozier-look) [class*="gui_page-wrapper_"],
 :global(html.cozier-look) [class*="gui_body-wrapper_"] {
-    background: var(--cz-frame);
+    background: var(--cz-panel);
 }
 
 :global(html.cozier-look) [class*="gui_flex-wrapper_"] {
-    gap: 0.25rem;
-    padding: 0 0.25rem 0.25rem;
-    box-sizing: border-box;
+    border-top: 1px solid var(--cz-line);
 }
 
-:global(html.cozier-look) [class*="gui_blocks-wrapper_"],
 :global(html.cozier-look) [class*="gui_tabs_"] [class*="react-tabs__tab-panel--selected"] > * {
-    border-radius: 0 0.375rem 0.375rem 0.375rem;
+    border-width: 0;
+    border-radius: 0;
 }
 
-:global(html.cozier-look) [class*="gui_blocks-wrapper_"] {
-    border: 1px solid var(--cz-line);
-    overflow: hidden;
+:global(html.cozier-look) [class*="gui_stage-and-target-wrapper_"] {
+    padding: 0;
 }
 
-/* Tabs: flat, the open one underlined in the accent */
+:global(html.cozier-look) [dir="ltr"] [class*="gui_stage-and-target-wrapper_"] {
+    border-left: 1px solid var(--cz-line);
+}
+
+:global(html.cozier-look) [dir="rtl"] [class*="gui_stage-and-target-wrapper_"] {
+    border-right: 1px solid var(--cz-line);
+}
+
+:global(html.cozier-look) [class*="gui_target-wrapper_"] {
+    padding-top: 0;
+}
+
+/* ---------- Tabs: plain text, the open one underlined ---------- */
 :global(html.cozier-look) [class*="gui_tab-list_"] {
-    gap: 0.25rem;
+    align-items: stretch;
+    height: 1.75rem;
+    border-bottom: 1px solid var(--cz-line) !important;
+    background: var(--cz-panel);
 }
 
 :global(html.cozier-look) [class*="gui_tab_"] {
-    border: none;
-    border-radius: 0.375rem 0.375rem 0 0;
-    background: transparent;
-    color: var(--cz-muted);
-    margin: 0;
+    height: auto;
+    margin: 0 !important;
+    padding: 0 0.625rem;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--cz-text);
+    font-size: 0.75rem;
+    font-weight: 400;
+    opacity: 0.6;
 }
 
 :global(html.cozier-look) [class*="gui_tab_"]:hover {
-    background: var(--cz-raised);
-    color: var(--cz-text);
+    background: none;
+    opacity: 1;
 }
 
 :global(html.cozier-look) [class*="gui_tab_"][class*="gui_is-selected_"] {
-    background: var(--cz-main);
+    height: auto;
+    background: none;
     color: var(--cz-text);
-    border: 1px solid var(--cz-line);
-    border-bottom: none;
-    box-shadow: inset 0 2px 0 var(--looks-secondary);
+    opacity: 1;
+    box-shadow: inset 0 -2px 0 var(--looks-secondary);
 }
 
-:global(html.cozier-look) [class*="gui_tab_"] {
-    transition: background-color 0.1s ease, color 0.1s ease;
+:global(html.cozier-look) [class*="gui_tab_"] > img {
+    display: none;
 }
 
-/* Blocks workspace and palette in the panel colors */
-:global(html.cozier-look.cozier-dark) .blocklyMainBackground {
-    fill: var(--cz-main) !important;
-    stroke: none !important;
+:global(html.cozier-look) :global(.sa-find-bar) {
+    margin: 0 0.25rem 0 auto;
+    width: 14rem;
+    flex: 0 1 14rem;
+    font-family: inherit;
 }
 
-:global(html.cozier-look.cozier-dark) .blocklyFlyoutBackground,
-:global(html.cozier-look.cozier-dark) .blocklyToolboxDiv,
-:global(html.cozier-look.cozier-dark) .scratchCategoryMenu {
-    fill: var(--cz-panel) !important;
-    background-color: var(--cz-panel) !important;
+:global(html.cozier-look) :global(.sa-find-wrapper) {
+    height: 1.75rem;
 }
 
-:global(html.cozier-look) .scratchCategoryMenuItem.categorySelected {
-    background: var(--cz-active) !important;
-    border-radius: 0.3125rem;
+:global(html.cozier-look) :global(.sa-find-dropdown-out) {
+    top: 0;
+    margin-top: 0;
+    padding: 0.1875rem 0;
+    border-radius: 0.1875rem;
 }
 
-/* Right column */
-:global(html.cozier-look) [class*="stage_stage_"] {
-    border-radius: 0.375rem;
-    border-color: var(--cz-line);
+:global(html.cozier-look) :global(.sa-find-input) {
+    height: 1.375rem !important;
+    border-color: transparent !important;
+    border-radius: 0.1875rem !important;
+    background: var(--cz-raised) !important;
+    color: var(--cz-text) !important;
 }
 
-:global(html.cozier-look) [class*="sprite-info_sprite-info_"] {
-    background: var(--cz-main);
-    border-radius: 0.375rem 0.375rem 0 0;
-    border: 1px solid var(--cz-line);
-    border-bottom-color: var(--cz-line);
-}
-
-:global(html.cozier-look) [class*="sprite-selector_sprite-selector_"] {
-    background: var(--cz-panel);
-    border-radius: 0 0 0.375rem 0.375rem;
-    border: 1px solid var(--cz-line);
-    border-top: none;
-}
-
-:global(html.cozier-look) [class*="stage-selector_stage-selector_"] {
-    background: var(--cz-panel);
-    border-radius: 0.375rem;
-    border: 1px solid var(--cz-line);
-}
-
-:global(html.cozier-look) [class*="stage-selector_header_"] {
-    background: var(--cz-main);
-    border-bottom-color: var(--cz-line);
-}
-
-:global(html.cozier-look) [class*="sprite-selector-item_sprite-selector-item_"] {
-    border-radius: 0.375rem;
-    border-color: transparent;
-    background: var(--cz-raised);
-}
-
-:global(html.cozier-look) [class*="sprite-selector-item_sprite-selector-item_"]:hover {
-    border-color: var(--cz-active);
-}
-
-:global(html.cozier-look) [class*="sprite-selector-item_is-selected_"] {
-    border-color: var(--looks-secondary);
-    box-shadow: 0 0 0 1px var(--looks-secondary);
-}
-
-/* Inputs: soft filled fields instead of outlined boxes */
-:global(html.cozier-look) [class*="input_input-form_"],
-:global(html.cozier-look) [class*="sprite-info_"] input {
-    background: var(--cz-raised);
-    border-color: transparent;
-    border-radius: 0.3125rem;
-    color: var(--cz-text);
-}
-
-:global(html.cozier-look) [class*="input_input-form_"]:focus,
-:global(html.cozier-look) [class*="sprite-info_"] input:focus {
-    border-color: var(--looks-secondary);
-    box-shadow: 0 0 0 1px var(--looks-secondary);
-}
-
-/* Sound list column + sound editor: flat, even grid of effects that fits small and large stage modes */
-:global(html.cozier-look) [class*="sound-editor_waveform-container_"] {
-    border-radius: 0.375rem;
-    overflow: hidden;
-}
-
-:global(html.cozier-look) [class*="sound-editor_effect-button_"],
-:global(html.cozier-look) [class*="sound-editor_button_"] {
-    border-radius: 0.3125rem;
-}
-
-/* Costume / sound list column */
-:global(html.cozier-look) [class*="selector_wrapper_"] {
-    background: var(--cz-panel);
-    border-right-color: var(--cz-line);
-}
-
-/* ---------- Top bar ---------- */
+/* ---------- Top bar: text menus like any developer tool ---------- */
 :global(html.cozier-look) [class*="menu-bar_menu-bar_"] {
-    background: var(--cz-frame);
-    border-bottom: none;
     padding: 0 0.375rem;
+    background: var(--cz-panel);
+    font-size: 0.75rem;
+}
+
+:global(html.cozier-look) [class*="menu-bar_main-menu_"] {
+    gap: 0.125rem;
+}
+
+:global(html.cozier-look) [class*="menu-bar_file-group_"] {
+    gap: 0;
+}
+
+:global(html.cozier-look) [class*="menu-bar_menu-bar-item_"] {
+    font-weight: 400;
 }
 
 :global(html.cozier-look) [class*="menu-bar_menu-bar-item_"][class*="menu-bar_hoverable_"] {
-    border-radius: 0.3125rem;
-    margin: 0 0.0625rem;
+    height: 1.5rem;
+    border-radius: 0.1875rem;
 }
 
 :global(html.cozier-look) [class*="menu-bar_menu-bar-item_"][class*="menu-bar_hoverable_"]:hover,
 :global(html.cozier-look) [class*="menu-bar_menu-bar-item_"][class*="menu-bar_active_"] {
-    background-color: var(--cz-raised);
+    background-color: var(--cz-hover);
+}
+
+:global(html.cozier-look) [class*="menu-bar_menu-bar-menu_"] {
+    margin-top: 1.5rem;
+}
+
+/* The icons are white: make them dark on a light bar */
+:global(html.cozier-look.cozier-light) [class*="menu-bar_menu-bar_"] [class*="button_outlined-button_"] img,
+:global(html.cozier-look.cozier-light) [class*="menu-bar_file-group_"] > [class*="menu-bar_menu-bar-item_"] > img {
+    filter: brightness(0) opacity(0.65);
+}
+
+@media only screen and (min-width: 1125px) {
+    :global(html.cozier-look) [class*="menu-bar_file-group_"] > [class*="menu-bar_menu-bar-item_"] > img {
+        display: none;
+    }
 }
 
 :global(html.cozier-look) [class*="menu-bar_divider_"] {
-    opacity: 0.25;
+    height: 1rem;
+    opacity: 0.4;
 }
 
 :global(html.cozier-look) [class*="menu-bar_title-field_"] {
+    height: 1.375rem;
+    padding: 0 0.5rem;
+    border: 1px solid transparent;
+    border-radius: 0.1875rem;
     background: var(--cz-raised);
-    border-color: transparent;
-    border-radius: 0.3125rem;
+    color: var(--cz-text);
+    font-weight: 400;
+}
+
+:global(html.cozier-look) [class*="menu-bar_menu-bar_"] [class*="button_outlined-button_"] {
+    height: 1.5rem;
+    padding: 0 0.5rem;
+    border: 0;
+    border-radius: 0.1875rem;
+    background: none;
+    color: var(--cz-text);
+    font-weight: 400;
+}
+
+:global(html.cozier-look) [class*="menu-bar_menu-bar_"] [class*="button_outlined-button_"]:hover {
+    background: var(--cz-hover);
+}
+
+:global(html.cozier-look) [class*="community-button_community-button_"] {
+    box-shadow: none;
+}
+
+:global(html.cozier-look) [class*="community-button_community-button-icon_"] {
+    display: none;
+}
+
+/* ---------- Blocks ---------- */
+:global(html.cozier-look.cozier-dark) :global(.blocklyMainBackground) {
+    fill: var(--cz-main) !important;
+    stroke: none !important;
+}
+
+:global(html.cozier-look.cozier-dark) :global(.blocklyFlyoutBackground),
+:global(html.cozier-look.cozier-dark) :global(.blocklyToolboxDiv),
+:global(html.cozier-look.cozier-dark) :global(.scratchCategoryMenu) {
+    fill: var(--cz-panel) !important;
+    background-color: var(--cz-panel) !important;
+}
+
+:global(html.cozier-look) :global(.blocklyToolboxDiv) {
+    border-color: var(--cz-line) !important;
+}
+
+:global(html.cozier-look) :global(.scratchCategoryMenu) {
+    font-size: 0.6875rem;
+    font-family: inherit;
+}
+
+:global(html.cozier-look) :global(.scratchCategoryMenuItem) {
+    padding: 0.3125rem 0;
+    color: var(--cz-muted);
+}
+
+:global(html.cozier-look) :global(.scratchCategoryMenuItem):hover {
+    background: var(--cz-hover);
+    color: var(--cz-text) !important;
+}
+
+:global(html.cozier-look) :global(.scratchCategoryMenuItem.categorySelected) {
+    background: var(--cz-active) !important;
+    color: var(--cz-text);
+    box-shadow: inset 2px 0 0 var(--looks-secondary);
+}
+
+:global(html.cozier-look) :global(.scratchCategoryItemBubble) {
+    width: 0.75rem;
+    height: 0.75rem;
+    border: 0;
+    border-radius: 0.1875rem;
+}
+
+:global(html.cozier-look) :global(.scratchCategoryItemIcon) {
+    width: 1rem;
+    height: 1rem;
+}
+
+:global(html.cozier-look) [class*="gui_extension-button-container_"] {
+    height: 1.75rem;
+    border: 0;
+    border-top: 1px solid var(--cz-line);
+    background: var(--looks-secondary);
+}
+
+:global(html.cozier-look) [class*="gui_extension-button-container_"]::before {
+    display: none;
+}
+
+:global(html.cozier-look) [class*="gui_extension-button-icon_"] {
+    width: 1.125rem;
+    height: 1.125rem;
+}
+
+:global(html.cozier-look) [class*="gui_watermark_"] {
+    opacity: 0.35;
+}
+
+/* ---------- Backpack: a one-line bar like Output in 3D ---------- */
+:global(html.cozier-look) [class*="backpack_backpack-header_"] {
+    height: 1.5rem;
+    margin: 0;
+    padding: 0 0.5rem;
+    border: 0 !important;
+    border-top: 1px solid var(--cz-line) !important;
+    border-radius: 0 !important;
+    background: var(--cz-panel);
+    color: var(--cz-muted);
+    font-size: 0.75rem;
+    line-height: 1.4375rem;
+    text-align: start;
+    transition: none;
+}
+
+:global(html.cozier-look) [class*="backpack_backpack-header_"]:hover {
     color: var(--cz-text);
 }
 
-/* Menus and popovers */
-:global(html.cozier-look) [class*="menu_menu_"] {
+:global(html.cozier-look) [class*="backpack_backpack-list_"] {
+    background: var(--cz-panel);
+    border: 0;
+    border-top: 1px solid var(--cz-line);
+}
+
+/* ---------- Stage column ---------- */
+:global(html.cozier-look) [class*="stage-header_stage-menu-wrapper_"] {
+    padding: 0 0.25rem;
+}
+
+:global(html.cozier-look) [class*="stage-header_stage-header-wrapper_"] [class*="stage-header_stage-menu-wrapper_"] {
+    height: 1.75rem;
+}
+
+:global(html.cozier-look) [class*="gui_stage-and-target-wrapper_"] [class*="stage-wrapper_offset-controls_"] > [class*="stage-wrapper_stage-canvas-wrapper_"] {
+    padding-top: 1.75rem;
+}
+
+:global(html.cozier-look) [class*="green-flag_green-flag_"],
+:global(html.cozier-look) [class*="stop-all_stop-all_"] {
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0.25rem;
+    border-radius: 0.1875rem;
+}
+
+:global(html.cozier-look) [class*="stage-header_stage-size-row_"] {
+    gap: 0.125rem;
+    align-items: center;
+}
+
+:global(html.cozier-look) [class*="stage-header_stage-size-row_"] > *,
+:global(html.cozier-look) [class*="stage-header_unselect-wrapper_"] {
+    display: flex;
+    align-items: center;
+    background: none;
+    border-radius: 0.1875rem;
+}
+
+:global(html.cozier-look) [class*="stage-header_stage-button_"] {
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0.25rem;
+    border: 0;
+    border-radius: 0.1875rem !important;
+    background-color: transparent;
+}
+
+:global(html.cozier-look) [class*="stage-header_stage-button_"]:hover {
+    background-color: var(--cz-hover);
+}
+
+:global(html.cozier-look) [class*="gui_stage-and-target-wrapper_"] [class*="stage_stage_"] {
+    border-radius: 0;
+    border-color: var(--cz-line);
+}
+
+:global(html.cozier-look) [class*="sprite-info_sprite-info_"] {
+    padding: 0.375rem 0.5rem;
+    border: 0;
+    border-bottom: 1px solid var(--cz-line);
+    border-radius: 0;
+    background: var(--cz-panel);
+    font-size: 0.75rem;
+}
+
+:global(html.cozier-look) [class*="sprite-info_"] input {
+    height: 1.375rem;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+:global(html.cozier-look) [class*="sprite-selector_sprite-selector_"] {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: var(--cz-panel);
+}
+
+:global(html.cozier-look) [class*="sprite-selector_items-wrapper_"] {
+    padding: 0.25rem;
+}
+
+:global(html.cozier-look) [class*="sprite-selector_sprite-wrapper_"] {
+    margin: 0.125rem;
+    width: calc(100% / 5 - 0.25rem);
+}
+
+:global(html.cozier-look) [class*="target-pane_stage-selector-wrapper_"] {
+    margin: 0 !important;
+}
+
+:global(html.cozier-look) [class*="stage-selector_stage-selector_"] {
+    border: 0;
+    border-inline-start: 1px solid var(--cz-line);
+    border-radius: 0;
+    background: var(--cz-panel);
+    transition: none;
+}
+
+:global(html.cozier-look) [class*="stage-selector_stage-selector_"][class*="stage-selector_is-selected_"] {
+    border-radius: 0;
+    box-shadow: none;
+}
+
+:global(html.cozier-look) [class*="stage-selector_header_"] {
+    height: 1.75rem;
+    border-radius: 0;
+    border-color: var(--cz-line);
+    background: none;
+    transition: none;
+}
+
+:global(html.cozier-look) [class*="stage-selector_header-title_"] {
+    font-size: 0.75rem;
+    font-weight: 400;
+}
+
+:global(html.cozier-look) [class*="stage-selector_label_"],
+:global(html.cozier-look) [class*="stage-selector_count_"] {
+    margin: 0;
+    padding: 0.25rem 0 0;
+    font-size: 0.6875rem;
+    color: var(--cz-muted);
+}
+
+:global(html.cozier-look) [class*="stage-selector_costume-canvas_"] {
+    margin-top: 0.375rem;
+    border-color: var(--cz-line);
+    border-radius: 0.1875rem;
+    box-shadow: none;
+}
+
+/* ---------- Sprite, costume and sound tiles ---------- */
+:global(html.cozier-look) [class*="sprite-selector-item_sprite-selector-item_"] {
+    border: 1px solid transparent;
+    border-radius: 0.1875rem;
+    background: none;
+    box-shadow: none;
+    overflow: visible;
+}
+
+:global(html.cozier-look) [class*="sprite-selector-item_sprite-selector-item_"]:hover {
+    border: 1px solid transparent;
+    background: var(--cz-hover);
+}
+
+:global(html.cozier-look) [class*="sprite-selector-item_sprite-selector-item_"][class*="sprite-selector-item_is-selected_"] {
+    border: 1px solid var(--looks-secondary);
+    background: var(--looks-transparent);
+    box-shadow: none;
+}
+
+:global(html.cozier-look) [class*="sprite-selector-item_sprite-info_"] {
+    border-radius: 0;
+    font-size: 0.6875rem;
+}
+
+:global(html.cozier-look) [class*="sprite-selector-item_is-selected_"] [class*="sprite-selector-item_sprite-info_"] {
+    background: none;
+    color: var(--cz-text);
+}
+
+:global(html.cozier-look) [class*="sprite-selector-item_sprite-details_"] {
+    font-size: 0.625rem;
+    color: var(--cz-muted);
+}
+
+:global(html.cozier-look) [class*="sprite-selector-item_delete-button_"] {
+    top: 0.125rem;
+    inset-inline-end: 0.125rem;
+    left: auto;
+    right: 0.125rem;
+}
+
+:global(html.cozier-look) [class*="delete-button_delete-button_"],
+:global(html.cozier-look) [class*="delete-button_delete-button-visible_"] {
+    width: 1.125rem;
+    height: 1.125rem;
+    border: 0;
+    border-radius: 0.1875rem;
+    box-shadow: none;
+}
+
+:global(html.cozier-look) [class*="selector_wrapper_"] {
+    background: var(--cz-panel);
+}
+
+:global(html.cozier-look) [class*="selector_list-item_"] {
+    margin: 0.125rem auto;
+}
+
+:global(html.cozier-look) [class*="selector_new-buttons_"] {
+    padding: 0.375rem 0;
+}
+
+:global(html.cozier-look) [class*="asset-panel_wrapper_"] {
+    border: 0;
+    border-radius: 0 !important;
+    font-family: inherit;
+}
+
+:global(html.cozier-look) [dir="ltr"] [class*="asset-panel_detail-area_"] {
+    border-color: var(--cz-line);
+}
+
+/* ---------- Add buttons: small squares ---------- */
+:global(html.cozier-look) [class*="action-menu_main-button_"] {
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 0.1875rem;
+    box-shadow: none;
+    transition: none;
+}
+
+:global(html.cozier-look) [class*="action-menu_main-button_"]:hover {
+    transform: none;
+    box-shadow: none;
+    filter: brightness(1.1);
+}
+
+:global(html.cozier-look) [class*="action-menu_main-icon_"] {
+    width: 1.125rem;
+    height: 1.125rem;
+}
+
+:global(html.cozier-look) [class*="action-menu_more-buttons-outer_"] {
+    bottom: 1.875rem;
+    width: 1.75rem;
+    margin: 0;
+    padding: 0;
+    border-radius: 0.1875rem;
+}
+
+:global(html.cozier-look) [class*="action-menu_more-buttons_"] {
+    transition: none;
+}
+
+:global(html.cozier-look) [class*="action-menu_more-buttons_"]:first-child {
+    border-radius: 0;
+}
+
+:global(html.cozier-look) [class*="action-menu_more-button_"] {
+    width: 1.75rem;
+    height: 1.75rem;
+}
+
+:global(html.cozier-look) [class*="action-menu_more-icon_"] {
+    width: 1rem;
+    height: 1rem;
+}
+
+:global(html.cozier-look) [class*="sprite-selector_add-button_"],
+:global(html.cozier-look) [class*="stage-selector_add-button_"] {
+    bottom: 0.5rem;
+}
+
+:global(html.cozier-look) [dir="ltr"] [class*="sprite-selector_add-button_"] {
+    right: 0.5rem;
+}
+
+/* ---------- Fields ---------- */
+:global(html.cozier-look) [class*="input_input-form_"] {
+    border-color: transparent;
+    border-radius: 0.1875rem;
     background: var(--cz-raised);
+    color: var(--cz-text);
+    font-weight: 400;
+}
+
+:global(html.cozier-look) [class*="input_input-form_"]:focus {
+    border-color: var(--looks-secondary);
+    box-shadow: none;
+}
+
+:global(html.cozier-look) [class*="label_input-label"] {
+    color: var(--cz-muted);
+    font-weight: 400;
+}
+
+:global(html.cozier-look) input[type="number"] {
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Sound editor ---------- */
+:global(html.cozier-look) [class*="sound-editor_editor-container_"] {
+    padding: 0.5rem;
+}
+
+:global(html.cozier-look) [class*="sound-editor_row_"] + [class*="sound-editor_row_"] {
+    margin-top: 0.5rem;
+}
+
+:global(html.cozier-look) [dir="ltr"] [class*="sound-editor_input-group_"] {
+    padding-right: 0.5rem;
+    border-right: 1px solid var(--cz-line);
+}
+
+:global(html.cozier-look) [dir="ltr"] [class*="sound-editor_input-group_"] + [class*="sound-editor_input-group_"] {
+    margin-left: 0.5rem;
+}
+
+:global(html.cozier-look) [class*="sound-editor_waveform-container_"] {
+    margin: 0.5rem 0;
+    border-radius: 0.1875rem;
+    border-color: var(--cz-line);
+    overflow: hidden;
+}
+
+:global(html.cozier-look) [class*="sound-editor_button_"] {
+    height: 1.75rem;
+    border-color: transparent;
+    border-radius: 0.1875rem;
+    background: none;
+}
+
+:global(html.cozier-look) [class*="sound-editor_button_"]:hover,
+:global(html.cozier-look) [class*="sound-editor_effect-button_"]:hover {
+    background: var(--cz-hover);
+}
+
+:global(html.cozier-look) [class*="sound-editor_round-button_"] {
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0.4375rem;
+    border-radius: 0.1875rem;
+}
+
+:global(html.cozier-look) [class*="sound-editor_effects_"] {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(3.75rem, 1fr));
+    gap: 0.125rem;
+}
+
+:global(html.cozier-look) [class*="sound-editor_effect-button_"] {
+    padding: 0.3125rem 0 0.25rem;
+    border-radius: 0.1875rem;
+}
+
+:global(html.cozier-look) [class*="sound-editor_info-row_"] {
+    margin-top: 0.5rem;
+    font-size: 0.75rem;
+}
+
+/* ---------- Menus, dialogs and libraries ---------- */
+:global(html.cozier-look) [class*="menu_menu_"] {
+    padding: 0.1875rem;
     border: 1px solid var(--cz-line);
-    border-radius: 0.375rem;
-    padding: 0.3125rem;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    border-radius: 0.25rem;
+    background: var(--cz-raised);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
 }
 
 :global(html.cozier-look) [class*="menu_menu-item_"] {
-    border-radius: 0.3125rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.125rem;
     color: var(--cz-text);
+    font-weight: 400;
+    transition: none;
 }
 
 :global(html.cozier-look) [class*="menu_menu-item_"]:hover {
-    background: var(--cz-hover);
-    color: var(--cz-text);
+    background: var(--looks-secondary);
+    color: #fff;
 }
 
-/* Modals */
 :global(html.cozier-look) [class*="modal_modal-content_"] {
-    border-radius: 0.5rem;
-    border: 1px solid var(--cz-line);
+    font-family: inherit;
 }
 
-/* Scrollbars */
+:global(html.cozier-look) [class*="modal_modal-content_"]:not([class*="modal_full-screen_"]) {
+    border: 1px solid var(--cz-line);
+    border-radius: 0.25rem;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
+}
+
+:global(html.cozier-look) [class*="modal_modal-content_"]:not([class*="modal_full-screen_"]) [class*="modal_header_"] {
+    height: 2rem;
+    font-size: 0.8125rem;
+}
+
+:global(html.cozier-look) [class*="modal_modal-content_"]:not([class*="modal_full-screen_"]) [class*="modal_header-item_"] {
+    padding: 0 0.625rem;
+}
+
+:global(html.cozier-look) [class*="library-item_library-item_"] {
+    border-width: 1px;
+    border-radius: 0.1875rem;
+    box-shadow: none;
+    transition: none;
+}
+
+:global(html.cozier-look) [class*="library-item_library-item_"]:hover {
+    border-width: 1px;
+    transform: none;
+    box-shadow: none;
+}
+
+:global(html.cozier-look) [class*="library-item_library-item-inset-image-container_"] {
+    border-radius: 0.1875rem;
+}
+
+:global(html.cozier-look) [class*="tag-button_tag-button_"] {
+    padding: 0.3125rem 0.625rem;
+    border-radius: 0.1875rem;
+    box-shadow: none;
+    font-weight: 400;
+}
+
+/* ---------- Scrollbars ---------- */
 :global(html.cozier-look) ::-webkit-scrollbar {
     width: 10px;
     height: 10px;
 }
 
 :global(html.cozier-look) ::-webkit-scrollbar-thumb {
-    background: var(--cz-active);
-    border-radius: 0.3125rem;
     border: 3px solid transparent;
+    border-radius: 0.3125rem;
+    background: var(--cz-active);
     background-clip: content-box;
 }
 
@@ -302,54 +772,11 @@
     display: none !important;
 }
 
-/* Numbers line up and don't jump while they change */
-:global(html.cozier-look) input[type="number"],
-:global(html.cozier-look) [class*="sprite-info_"] input {
-    font-variant-numeric: tabular-nums;
+:global(html.cozier-look) [class*="filter_filter_"],
+:global(html.cozier-look) [class*="filter_filter-input_"] {
+    border-radius: 0.1875rem;
 }
 
-:global(html.cozier-look) [class*="sound-editor_effects_"] {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(3.75rem, 1fr));
-    gap: 0.125rem;
-}
-
-:global(html.cozier-look) [class*="sound-editor_effect-button_"] {
-    padding: 0.3125rem 0 0.25rem;
-    border-radius: 0.3125rem;
-    transition: background-color 0.1s ease;
-}
-
-:global(html.cozier-look) [class*="sound-editor_effect-button_"]:hover {
-    background: var(--cz-hover);
-}
-
-:global(html.cozier-look) [class*="sound-editor_editor-container_"] {
-    padding: 0.625rem 0.75rem;
-}
-
-:global(html.cozier-look) [class*="sound-editor_row_"] + [class*="sound-editor_row_"] {
-    margin-top: 0.5rem;
-}
-
-/* ---------- Density: tool-sized type in the frame ---------- */
-:global(html.cozier-look) [class*="menu-bar_menu-bar_"] {
-    font-size: 0.75rem;
-}
-
-:global(html.cozier-look) [class*="menu-bar_menu-bar-item_"] {
-    font-weight: 500;
-}
-
-:global(html.cozier-look) [class*="gui_tab_"] {
-    font-size: 0.75rem;
-    font-weight: 500;
-}
-
-:global(html.cozier-look) [class*="gui_tab_"][class*="gui_is-selected_"] {
-    font-weight: 600;
-}
-
-:global(html.cozier-look) [class*="sprite-info_"] {
-    font-size: 0.75rem;
+:global(html.cozier-look) [class*="settings-modal_"] {
+    font-size: 0.8125rem;
 }

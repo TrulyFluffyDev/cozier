@@ -649,15 +649,18 @@ const addPrefab = (vm, kind, at = {}) => {
 };
 
 /**
- * Start a fresh 3D project: ground, a few props, a player with starter code and a follow camera.
- * @param {VirtualMachine} vm the VM (a new default project should already be loaded)
+ * Start a 3D world: ground, a few props, a player with starter code and a follow camera.
+ * @param {VirtualMachine} vm the VM
+ * @param {boolean} keepSprites keep the sprites that are already in the project (they become the HUD)
  * @return {Promise} done
  */
-const setUp3DProject = vm => {
+const setUp3DProject = (vm, keepSprites) => {
     const runtime = vm.runtime;
     space = '3d';
     world = normalizeWorld({camera: {mode: 'follow', target: 'Player'}});
-    runtime.targets.filter(t => !t.isStage && t.isOriginal).forEach(t => vm.deleteSprite(t.id));
+    if (!keepSprites) {
+        runtime.targets.filter(t => !t.isStage && t.isOriginal).forEach(t => vm.deleteSprite(t.id));
+    }
     return addObject(vm, 'Ground', {color: '#8fcf72', y: -10, sx: 3000, sy: 20, sz: 3000})
         .then(() => addObject(vm, 'Crate', {color: '#d9a066', x: 300, y: 60, z: -250, sx: 120, sy: 120, sz: 120}))
         .then(() => addObject(vm, 'Ball', {shape: 'sphere',
@@ -684,6 +687,47 @@ const setSpace = next => {
     space = next === '3d' ? '3d' : '2d';
     refreshPalette();
     notify();
+};
+
+/** Whether the project still only holds the sprite a new project starts with, with nothing made in it. */
+const isBlankProject = runtime => {
+    const sprites = runtime.targets.filter(t => !t.isStage);
+    return sprites.length === 1 && runtime.targets.every(t =>
+        !Object.keys(t.blocks._blocks).length &&
+        t.sprite.costumes.length === 1 &&
+        !t.sprite.sounds.length &&
+        Object.keys(t.variables).every(id => {
+            const v = t.variables[id].value;
+            return String(v) === '0' || !v.length;
+        }));
+};
+
+/**
+ * Pick a space from the top bar. Never removes work: only an untouched new project is replaced by the 3D starter.
+ * @param {VirtualMachine} vm the VM
+ * @param {string} next '2d' or '3d'
+ * @param {boolean} untouched whether this is a new project that isn't marked as changed
+ */
+const chooseSpace = (vm, next, untouched) => {
+    if (next === space) return;
+    if (next === '3d' && !loadedOnce) {
+        setPendingSpace('3d');
+    } else if (next === '3d' && !objectTargets(vm.runtime, false).length) {
+        setUp3DProject(vm, !(untouched && isBlankProject(vm.runtime)));
+    } else {
+        setSpace(next);
+        if (next === '3d' || !vm.editingTarget || !vm.editingTarget.cozier3d) return vm.emitTargetsUpdate(false);
+        // 3D objects are hidden in 2D, so there has to be a sprite to work on
+        const sprite = vm.runtime.targets.find(t => t.isOriginal && !t.isStage && !t.cozier3d);
+        if (sprite) vm.setEditingTarget(sprite.id);
+        else vm.addSprite(JSON.stringify(emptySprite(uniqueName(vm.runtime, 'Sprite1'), '', 'costume1')));
+    }
+};
+
+/** 3D objects stay in the project but aren't listed while it's 2D. */
+const isHiddenIn2D = id => {
+    const target = space === '2d' && vmRef ? vmRef.runtime.getTargetById(id) : null;
+    return !!(target && target.cozier3d);
 };
 
 /** Turn an existing 2D sprite into a 3D object, or back. */
@@ -714,6 +758,8 @@ export {
     getShowHitboxes,
     getSpace,
     setSpace,
+    chooseSpace,
+    isHiddenIn2D,
     getWorld,
     updateWorld,
     updateObject,

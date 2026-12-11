@@ -1102,3 +1102,22 @@
     line-height: 1.5;
     opacity: 0.7;
 }
+
+/* Modifiers: one quiet block each */
+.modifier {
+    padding-bottom: 0.25rem;
+    margin-bottom: 0.25rem;
+    border-bottom: 1px solid var(--ui-black-transparent);
+}
+
+.modifier-head {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    height: 1.5rem;
+    font-weight: 600;
+}
+
+.modifier-off {
+    opacity: 0.5;
+}

@@ -10,6 +10,7 @@ import SortableHOC from '../../lib/sortable-hoc.jsx';
 import SortableAsset from '../asset-panel/sortable-asset.jsx';
 import ThrottledPropertyHOC from '../../lib/throttled-property-hoc.jsx';
 
+import {isHiddenIn2D} from '../../plus/space3d/state';
 import styles from './sprite-selector.css';
 
 const ThrottledSpriteSelectorItem = ThrottledPropertyHOC('asset', 500)(SpriteSelectorItem);
@@ -71,6 +72,7 @@ const SpriteList = function (props) {
                     return (
                         <SortableAsset
                             className={classNames(styles.spriteWrapper, {
+                                [styles.hiddenObject]: isHiddenIn2D(sprite.id),
                                 [styles.placeholder]: isSpriteDrag && index === draggingIndex})}
                             index={isSpriteDrag ? ordering.indexOf(index) : index}
                             key={sprite.name}

@@ -1,4 +1,4 @@
-// Top bar button: connect a SLEEPR account. Connecting unlocks the SLEEPR blocks in Extensions.
+// Connect a SLEEPR account (opened from Commands). Connecting unlocks the SLEEPR blocks in Extensions.
 
 import PropTypes from 'prop-types';
 import React, {useEffect, useState} from 'react';
@@ -87,27 +87,4 @@ const SleeprDialog = ({onClose}) => {
 };
 SleeprDialog.propTypes = {onClose: PropTypes.func};
 
-const SleeprButton = ({className}) => {
-    const status = useSleepr();
-    const [open, setOpen] = useState(false);
-    const name = status.profile && (status.profile.display_name || status.profile.username);
-    return (
-        <React.Fragment>
-            <div
-                className={className}
-                title={status.signedIn ? 'SLEEPR account connected' : 'Connect your SLEEPR account'}
-                onClick={() => setOpen(true)}
-            >
-                <div className={styles.menuCommandButton}>
-                    <span className={`${styles.sleeprDot} ${status.signedIn ? styles.sleeprDotOn : ''}`} aria-hidden="true" />
-                    <span>{status.signedIn ? (name || 'SLEEPR') : 'SLEEPR'}</span>
-                </div>
-            </div>
-            {open ? <SleeprDialog onClose={() => setOpen(false)} /> : null}
-        </React.Fragment>
-    );
-};
-SleeprButton.propTypes = {className: PropTypes.string};
-
-export default SleeprButton;
-export {useSleepr};
+export {SleeprDialog, useSleepr};

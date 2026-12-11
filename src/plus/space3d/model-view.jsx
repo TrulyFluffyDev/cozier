@@ -1,7 +1,8 @@
 /**
  * Model workspace for a 3D object. Build it from parts (shapes and imported models), then press Tab on a
- * part to edit its points, edges and faces: extrude, inset, loop cut, subdivide, merge, fill...
- * Imports and exports .glb/.gltf/.obj.
+ * part to edit its points, edges and faces: extrude, inset, bevel, loop cut, bridge, merge, fill...
+ * Modifiers (modifier-list.jsx) are live effects on top. Imports and exports .glb/.gltf/.obj.
+ * Why it works the way it does: docs/blender-notes.md.
  */
 import classNames from 'classnames';
 import PropTypes from 'prop-types';
@@ -11,10 +12,13 @@ import {unstable_batchedUpdates as batch} from 'react-dom';
 import Icon from './icons.jsx';
 import Menu from './menu.jsx';
 import ModelEditor from './model-editor';
-import {NumberField, Row, Section, Select, Toggle} from './fields.jsx';
+import ModifierList from './modifier-list.jsx';
+import {NumberField, Row, Section, Select, Slider, Toggle} from './fields.jsx';
 import {copyPart, exportGlb, hasModel, importModelFile, makePart, modelFromObject, toPoly} from './model';
+import {helpersOf, meshWith} from './modifiers';
+import {bevelEdges} from './bevel';
 import * as poly from './poly';
-import {apply, normalize, rotation, sub} from './collide';
+import {apply, normalize, rotation, sub} from './math';
 import {MATERIALS, SHAPES, print, touch} from './state';
 import downloadBlob from '../../lib/download-blob';
 import styles from './engine.css';
@@ -38,6 +42,20 @@ const TOOLS = [
 const MODES = [['vertex', 'Points', '1'], ['edge', 'Edges', '2'], ['face', 'Faces', '3']];
 const COUNT_NAMES = {vertex: 'point', edge: 'edge', face: 'face'};
 
+const PICTURE_NAMES = {front: 'Front picture', side: 'Side picture'};
+const VIEW_KEYS = {Numpad1: 'front', Numpad3: 'side', Numpad7: 'top', Numpad5: null};
+
+/** A picture small enough to keep in the project. */
+const readPicture = async file => {
+    const image = await createImageBitmap(file);
+    const k = Math.min(1, 1024 / Math.max(image.width, image.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.width * k));
+    canvas.height = Math.max(1, Math.round(image.height * k));
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    return {src: canvas.toDataURL('image/webp', 0.85), ratio: canvas.width / canvas.height};
+};
+
 const HISTORY = 60;
 const round = v => Math.round(v * 100) / 100;
 
@@ -45,6 +63,8 @@ const ModelView = ({target}) => {
     const hostRef = useRef(null);
     const editorRef = useRef(null);
     const fileRef = useRef(null);
+    const pictureRef = useRef(null);
+    const pictureViewRef = useRef('front');
     const undoRef = useRef([]);
     const redoRef = useRef([]);
     const overRef = useRef(false);
@@ -55,6 +75,7 @@ const ModelView = ({target}) => {
     const [tool, setTool] = useState('move');
     const [snap, setSnap] = useState(false);
     const [xray, setXray] = useState(false);
+    const [soft, setSoft] = useState(false);
     const [, setRev] = useState(0);
     const [note, setNote] = useState('');
     const o = target.cozier3d;
@@ -142,6 +163,16 @@ const ModelView = ({target}) => {
                 }
                 api.current.setEdit(Object.assign({}, e, {picked}));
             },
+            onLoop: (key, adding) => {
+                const {edit: e, model: m} = api.current;
+                const p = e && m.parts.find(x => x.id === e.id);
+                if (!p) return;
+                let found;
+                if (e.mode === 'face') found = poly.strip(p.mesh, key).faces;
+                else found = poly.loopOf(p.mesh, key);
+                if (e.mode === 'vertex') found = poly.pointsOf(p.mesh, 'edge', found);
+                api.current.setEdit(Object.assign({}, e, {picked: new Set(adding ? [...e.picked, ...found] : found)}));
+            },
             onBox: (found, adding) => {
                 const e = api.current.edit;
                 if (!e) return;
@@ -178,6 +209,14 @@ const ModelView = ({target}) => {
     }, [xray]);
 
     useEffect(() => {
+        if (editorRef.current) editorRef.current.soft = soft;
+    }, [soft]);
+
+    useEffect(() => {
+        if (editorRef.current) editorRef.current.setPictures(o.refs);
+    }, [target.id, o.refs]);
+
+    useEffect(() => {
         if (!note) return;
         const id = setTimeout(() => setNote(''), 4000);
         return () => clearTimeout(id);
@@ -203,8 +242,10 @@ const ModelView = ({target}) => {
     const mirror = () => {
         const patch = {name: `${part.name} mirror`, x: -part.x, yaw: -part.yaw, roll: -part.roll};
         if (part.kind === 'poly') {
-            const v = part.mesh.v.map((n, i) => (i % 3 === 0 ? -n : n));
-            patch.mesh = poly.flip({v, f: part.mesh.f});
+            const mesh3d = meshWith(part, model);
+            const v = mesh3d.v.map((n, i) => (i % 3 === 0 ? -n : n));
+            patch.mesh = poly.flip(poly.withColors({v, f: mesh3d.f}, mesh3d));
+            patch.mods = [];
         }
         addCopy(patch);
     };
@@ -294,25 +335,24 @@ const ModelView = ({target}) => {
         setEdit(Object.assign({}, edit, {picked: edit.picked.size === all.size ? new Set() : all}));
     };
 
+    /** Put the view back after a cancelled tool. */
+    const back = before => {
+        setEditState(before);
+        editorRef.current.edit = before;
+        editorRef.current.setModel(model, selected);
+    };
+
     /** A tool with an amount: follows the mouse when started by key, or takes one standard step. */
-    const withAmount = (live, step, make, along) => {
+    const withAmount = (live, step, action) => {
         if (!live) {
-            const r = make(step);
+            const r = action.apply(step, action.max ? 2 : 1);
             commitMesh(r.mesh, r.picked);
             return;
         }
         const before = edit;
-        editorRef.current.startLive({apply: make,
-            along,
-            done: result => {
-                if (result) {
-                    commitMesh(result.mesh, result.picked);
-                } else {
-                    setEditState(before);
-                    editorRef.current.edit = before;
-                    editorRef.current.setModel(model, selected);
-                }
-            }});
+        editorRef.current.startLive(Object.assign({
+            done: result => (result ? commitMesh(result.mesh, result.picked) : back(before))
+        }, action));
     };
 
     const extrude = live => {
@@ -321,11 +361,12 @@ const ModelView = ({target}) => {
             return;
         }
         if (edit.mode === 'face') {
-            const {normal} = poly.extrudeFaces(mesh, edit.picked, 0);
-            withAmount(live, 25, d => {
-                const r = poly.extrudeFaces(mesh, edit.picked, d);
-                return {mesh: r.mesh, picked: r.faces};
-            }, normal);
+            withAmount(live, 25, {name: 'Extrude',
+                along: poly.extrudeFaces(mesh, edit.picked, 0).normal,
+                apply: d => {
+                    const r = poly.extrudeFaces(mesh, edit.picked, d);
+                    return {mesh: r.mesh, picked: r.faces};
+                }});
             return;
         }
         // Edges go outward: away from the middle of the faces they belong to
@@ -335,10 +376,12 @@ const ModelView = ({target}) => {
             const faces = mesh.f.filter(f => f.includes(a) && f.includes(b));
             return faces.length ? sub(mid, poly.average(faces.map(f => poly.centerOf(mesh, f)))) : [0, 1, 0];
         })));
-        withAmount(live, 25, d => {
-            const r = poly.extrudeEdges(mesh, edit.picked, out.map(v => v * d));
-            return {mesh: r.mesh, picked: r.edges};
-        }, out);
+        withAmount(live, 25, {name: 'Extrude',
+            along: out,
+            apply: d => {
+                const r = poly.extrudeEdges(mesh, edit.picked, out.map(v => v * d));
+                return {mesh: r.mesh, picked: r.edges};
+            }});
     };
 
     const inset = live => {
@@ -346,19 +389,50 @@ const ModelView = ({target}) => {
             setNote('Pick faces to inset.');
             return;
         }
-        withAmount(live, 0.25, d => {
-            const r = poly.insetFaces(mesh, edit.picked, d);
-            return {mesh: r.mesh, picked: r.faces};
-        });
+        withAmount(live, 0.25, {name: 'Inset',
+            part: 100,
+            apply: d => {
+                const r = poly.insetFaces(mesh, edit.picked, d);
+                return {mesh: r.mesh, picked: r.faces};
+            }});
+    };
+
+    const bevel = live => {
+        const edges = edit.mode === 'edge' ? edit.picked :
+            poly.convertSelection(mesh, poly.pointsOf(mesh, edit.mode, edit.picked), 'edge');
+        if (!edges.size) {
+            setNote('Pick edges to bevel.');
+            return;
+        }
+        if (edit.mode !== 'edge') setEdit(Object.assign({}, edit, {mode: 'edge', picked: edges}));
+        const bevelBy = (d, steps) => {
+            const r = bevelEdges(mesh, edges, d, steps);
+            return {mesh: r.mesh, picked: r.edges};
+        };
+        if (live) {
+            withAmount(true, 0, {name: 'Bevel', max: 6, hint: 'rounder', apply: bevelBy});
+            return;
+        }
+        const r = bevelBy(8, 1);
+        commitMesh(r.mesh, r.picked, 'edge');
     };
 
     const loopCut = () => {
-        if (edit.mode !== 'edge' || edit.picked.size !== 1) {
-            setNote('Pick one edge: the cut goes around through its middle.');
-            return;
-        }
-        const r = poly.loopCut(mesh, Array.from(edit.picked)[0]);
-        if (r) commitMesh(r.mesh, r.edges);
+        const before = edit;
+        editorRef.current.startPointing({name: 'Loop cut',
+            max: 20,
+            hint: 'more cuts',
+            apply: (key, at, cuts) => {
+                const r = poly.loopCut(mesh, key, at, cuts);
+                return r && r.edges.size ? {mesh: r.mesh, picked: r.edges} : null;
+            },
+            done: result => (result ? commitMesh(result.mesh, result.picked, 'edge') : back(before))});
+    };
+
+    const bridge = () => {
+        const r = poly.bridge(mesh, edit.mode, edit.picked);
+        if (r) commitMesh(r.mesh, r.faces, 'face');
+        else setNote('Pick two faces (or the rims of two holes) to connect.');
     };
 
     const subdivide = () => {
@@ -394,6 +468,8 @@ const ModelView = ({target}) => {
         else setNote('A part needs at least one face. Delete the part instead.');
     };
 
+    const pickedColor = mesh && edit.mode === 'face' && Array.from(edit.picked).map(k => poly.colorOf(mesh, k))
+        .find(Boolean);
     const points = mesh ? poly.pointsOf(mesh, edit.mode, edit.picked) : new Set();
     const middle = points.size ? poly.average(Array.from(points).map(i => poly.point(mesh, i))) : null;
     const moveMiddle = (axis, v) => {
@@ -402,7 +478,40 @@ const ModelView = ({target}) => {
         commitMesh(poly.transform(mesh, points, p => [p[0] + d[0], p[1] + d[1], p[2] + d[2]]), edit.picked);
     };
 
+    const paint = color => commitMesh(poly.paint(mesh, edit.picked, color), edit.picked);
+
+    /** The modifier list changed the part (a new mesh means the old selection is gone). */
+    const changePart = patch => {
+        if (edit && patch.mesh) setEdit(Object.assign({}, edit, {picked: new Set()}));
+        updatePart(part.id, patch);
+    };
+
     /* ---------- Files ---------- */
+
+    const setPicture = (view, patch) => {
+        const refs = Object.assign({}, o.refs);
+        if (patch) refs[view] = Object.assign({}, refs[view], patch);
+        else delete refs[view];
+        if (Object.keys(refs).length) o.refs = refs;
+        else delete o.refs;
+        redraw();
+    };
+    const addPicture = async file => {
+        if (!file) return;
+        const view = pictureViewRef.current;
+        try {
+            const picture = await readPicture(file);
+            const b = editorRef.current.bounds();
+            setPicture(view, Object.assign({x: 0, y: b.center[1], size: Math.max(100, b.size[1]), opacity: 0.6}, picture));
+            editorRef.current.viewFrom(view);
+        } catch (e) {
+            setNote('That picture can\'t be read.');
+        }
+    };
+    const askPicture = view => {
+        pictureViewRef.current = view;
+        pictureRef.current.click();
+    };
 
     const importFile = async file => {
         if (!file) return;
@@ -438,14 +547,21 @@ const ModelView = ({target}) => {
         const editor = editorRef.current;
         let action = null;
         if (editor && editor.live) {
-            if (key === 'escape') action = () => editor.endLive(false);
-            if (key === 'enter') action = () => editor.endLive(true);
+            action = () => editor.liveKey(key);
+        } else if (e.code in VIEW_KEYS) {
+            action = () => editor.viewFrom(VIEW_KEYS[e.code]);
         } else if (e.ctrlKey || e.metaKey) {
-            action = {z: e.shiftKey ? redo : undo, y: redo, d: edit ? null : duplicate}[key];
+            action = {z: e.shiftKey ? redo : undo, y: redo, d: edit ? null : duplicate, b: edit && mesh ? () => bevel(true) : null}[key];
         } else {
             const anyMode = {'tab': toggleEdit, '.': frame, 'z': () => setXray(!xray)};
             const t = TOOLS.find(x => x[3] === key);
-            if (t) anyMode[key] = () => setTool(t[0]);
+            if (t) {
+                // With something picked, it follows the mouse right away
+                anyMode[key] = () => {
+                    setTool(t[0]);
+                    if (t[0] !== 'select') editor.startGrab(t[0]);
+                };
+            }
             const m = MODES.find(x => x[2] === key);
             action = anyMode[key] || (edit && mesh ? {
                 e: () => extrude(true),
@@ -456,6 +572,7 @@ const ModelView = ({target}) => {
                 a: pickAll,
                 b: () => editor.startBox(),
                 n: flip,
+                o: () => setSoft(!soft),
                 x: removePicked,
                 delete: removePicked,
                 escape: toggleEdit
@@ -474,6 +591,7 @@ const ModelView = ({target}) => {
         return () => window.removeEventListener('keydown', listen, true);
     }, []);
 
+    const helpers = helpersOf(model);
     const set = patch => {
         if (part) updatePart(part.id, patch);
     };
@@ -490,6 +608,9 @@ const ModelView = ({target}) => {
         <div
             className={styles.model}
             onPointerEnter={() => {
+                overRef.current = true;
+            }}
+            onPointerMove={() => { // opened under the mouse: there's no "enter" then
                 overRef.current = true;
             }}
             onPointerLeave={() => {
@@ -516,6 +637,13 @@ const ModelView = ({target}) => {
                     title="Snap (5 units, 15°)"
                     onClick={() => setSnap(!snap)}
                 ><Icon name="magnet" /></button>
+                {mesh ? (
+                    <button
+                        className={classNames(styles.textTool, {[styles.toolOn]: soft})}
+                        title="Nearby points come along (O). The wheel changes how far it reaches."
+                        onClick={() => setSoft(!soft)}
+                    >{'Soft'}</button>
+                ) : null}
                 <span className={styles.sep} />
                 {mesh ? (
                     <React.Fragment>
@@ -530,13 +658,15 @@ const ModelView = ({target}) => {
                         <span className={styles.sep} />
                         {textTool('Extrude', 'Pull out (E, then move the mouse and click)', () => extrude(false))}
                         {textTool('Inset', 'Shrink inside the face (I)', () => inset(false))}
-                        {textTool('Loop cut', 'Cut a ring around the mesh (K)', loopCut)}
-                        {textTool('Subdivide', 'Split into smaller faces', subdivide)}
+                        {textTool('Bevel', 'Soften edges (Ctrl+B)', () => bevel(false))}
+                        {textTool('Loop cut', 'Cut a ring around the mesh: point at an edge (K)', loopCut)}
                         <Menu
                             className={styles.textTool}
                             label="More"
                             title="More mesh tools"
                             items={[
+                                {label: 'Subdivide', onClick: subdivide},
+                                {label: 'Bridge', hint: 'Connect two faces or holes', onClick: bridge},
                                 {label: 'Merge points', key: 'M', onClick: merge},
                                 {label: 'Fill a face', key: 'F', onClick: fill},
                                 {label: 'Smooth', onClick: smoothPoints},
@@ -544,6 +674,7 @@ const ModelView = ({target}) => {
                                 {label: 'Join doubles', onClick: weld},
                                 '-',
                                 {label: 'Select all', key: 'A', onClick: pickAll},
+                                {title: 'Alt+click picks a ring'},
                                 {label: 'Box select', key: 'B', onClick: () => editorRef.current.startBox()},
                                 {label: 'See through', key: 'Z', on: xray, onClick: () => setXray(!xray)},
                                 '-',
@@ -561,7 +692,7 @@ const ModelView = ({target}) => {
                             items={SHAPES.map(s => ({label: SHAPE_NAMES[s], icon: s, onClick: () => addShape(s)}))}
                         />
                         {textTool('Duplicate', 'Duplicate (Ctrl+D)', duplicate, !part)}
-                        {textTool('Mirror', 'Mirror a copy across X', mirror, !part)}
+                        {textTool('Mirror copy', 'Mirror a copy across X', mirror, !part)}
                         {textTool('Delete', 'Delete (X)', remove, !part)}
                     </React.Fragment>
                 )}
@@ -577,9 +708,18 @@ const ModelView = ({target}) => {
                         '-',
                         {label: 'Redo', key: 'Ctrl+Y', onClick: redo, disabled: !redoRef.current.length},
                         {label: 'Frame', key: '.', onClick: frame},
-                        {label: 'Top view', onClick: () => editorRef.current.viewFrom('top')},
-                        {label: 'Front view', onClick: () => editorRef.current.viewFrom('front')},
-                        {label: 'Side view', onClick: () => editorRef.current.viewFrom('side')},
+                        '-',
+                        {label: 'Front view', key: 'Num 1', onClick: () => editorRef.current.viewFrom('front')},
+                        {label: 'Side view', key: 'Num 3', onClick: () => editorRef.current.viewFrom('side')},
+                        {label: 'Top view', key: 'Num 7', onClick: () => editorRef.current.viewFrom('top')},
+                        {label: 'Perspective', key: 'Num 5', onClick: () => editorRef.current.viewFrom(null)},
+                        '-',
+                        {label: 'Front picture…',
+                            hint: 'A drawing to model from. Only you see it.',
+                            onClick: () => askPicture('front')},
+                        {label: 'Side picture…',
+                            hint: 'A drawing to model from. Only you see it.',
+                            onClick: () => askPicture('side')},
                         hasModel(o) ? '-' : null,
                         hasModel(o) ? {label: 'Back to a simple shape', onClick: backToShape} : null
                     ]}
@@ -594,13 +734,25 @@ const ModelView = ({target}) => {
                         e.target.value = '';
                     }}
                 />
+                <input
+                    ref={pictureRef}
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={e => {
+                        addPicture(e.target.files[0]);
+                        e.target.value = '';
+                    }}
+                />
             </div>
             <div className={styles.modelBody}>
                 <div className={styles.parts}>
                     {model.parts.map(p => (
                         <div
                             key={p.id}
-                            className={classNames(styles.item, {[styles.itemSelected]: p.id === selected})}
+                            className={classNames(styles.item, {[styles.itemSelected]: p.id === selected,
+                                [styles.itemOff]: helpers.has(p.id) && p.id !== selected})}
+                            title={helpers.has(p.id) ? 'Only used to cut or join another part' : null}
                             onClick={() => setSelected(p.id)}
                             onDoubleClick={() => p.id === selected && toggleEdit()}
                         >
@@ -636,7 +788,22 @@ const ModelView = ({target}) => {
                                         />
                                     ))}
                                 </Row>
-                            ) : <div className={styles.note}>{'Click to pick. Shift adds. B draws a box.'}</div>}
+                            ) : (
+                                <div className={styles.note}>
+                                    {'Click to pick. Shift adds, Alt picks a ring, B draws a box.'}
+                                </div>
+                            )}
+                            {edit.mode === 'face' && edit.picked.size ? (
+                                <Row label="Color">
+                                    <input
+                                        className={styles.color}
+                                        type="color"
+                                        value={pickedColor || part.color}
+                                        onChange={e => paint(e.target.value)}
+                                    />
+                                    {pickedColor ? textTool('Same as part', 'Remove this color', () => paint(null)) : null}
+                                </Row>
+                            ) : null}
                             <Row label="Picked">
                                 <span className={styles.quiet}>
                                     {`${edit.picked.size} ${COUNT_NAMES[edit.mode]}${edit.picked.size === 1 ? '' : 's'}`}
@@ -731,8 +898,51 @@ const ModelView = ({target}) => {
                                     </Row>
                                 ) : null}
                             </Section>
+                            <ModifierList
+                                part={part}
+                                model={model}
+                                onChange={changePart}
+                                onNote={setNote}
+                            />
                         </React.Fragment>
                     ) : <div className={styles.note}>{'Pick a part, or add one.'}</div>}
+                    {Object.keys(o.refs || {}).map(view => (
+                        <Section
+                            key={view}
+                            title={PICTURE_NAMES[view]}
+                        >
+                            <Row label="Place">
+                                <NumberField
+                                    label="X"
+                                    value={o.refs[view].x}
+                                    onChange={v => setPicture(view, {x: v})}
+                                />
+                                <NumberField
+                                    label="Y"
+                                    value={o.refs[view].y}
+                                    onChange={v => setPicture(view, {y: v})}
+                                />
+                            </Row>
+                            <Row label="Height">
+                                <NumberField
+                                    label="↕"
+                                    value={o.refs[view].size}
+                                    onChange={v => setPicture(view, {size: Math.max(1, v)})}
+                                />
+                            </Row>
+                            <Row label="Opacity">
+                                <Slider
+                                    min={0.05}
+                                    max={1}
+                                    step={0.05}
+                                    value={o.refs[view].opacity}
+                                    format={v => `${Math.round(v * 100)}%`}
+                                    onChange={v => setPicture(view, {opacity: v})}
+                                />
+                            </Row>
+                            {textTool('Remove picture', 'Remove this picture', () => setPicture(view, null))}
+                        </Section>
+                    ))}
                 </div>
             </div>
         </div>

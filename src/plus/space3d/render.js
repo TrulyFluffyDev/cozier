@@ -523,10 +523,12 @@ class GameView {
         });
     }
 
-    /** In the editor the game only needs drawing while the Game view is open. */
+    /** In the editor the game only needs drawing while the Game view is open or the stage is full screen. */
     hidden () {
         const root = document.documentElement.classList;
-        return root.contains('cozier-engine') && !root.contains('cozier-game-view');
+        if (!root.contains('cozier-engine') || root.contains('cozier-game-view')) return false;
+        const stageCanvas = this.vm.renderer && this.vm.renderer.canvas;
+        return !(stageCanvas && stageCanvas.closest('[class*="stage-wrapper_full-screen_"]'));
     }
 
     render (dt) {

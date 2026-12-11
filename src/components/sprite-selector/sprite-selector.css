@@ -125,3 +125,8 @@
     background: black;
     filter: opacity(15%) brightness(0%);
 }
+
+/* plus: 3D objects while the project is 2D */
+.hidden-object {
+    display: none;
+}

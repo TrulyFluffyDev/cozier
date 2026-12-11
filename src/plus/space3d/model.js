@@ -12,6 +12,7 @@ import {GLTFExporter} from 'three/examples/jsm/exporters/GLTFExporter.js';
 import {OBJLoader} from 'three/examples/jsm/loaders/OBJLoader.js';
 
 import {fromTriangles, primitive, toTriangles} from './poly';
+import {helpersOf, meshWith} from './modifiers';
 
 const MAX_IMPORT = 12 * 1024 * 1024;
 const MAX_EDIT = 6000; // triangles of an imported mesh that can be edited, and that physics follows exactly
@@ -101,13 +102,27 @@ const meshOf = (part, onLoaded) => {
     return entry.scene;
 };
 
-/** Drawable geometry of a polygon mesh. `userData.face` tells which face each triangle belongs to. */
-const meshGeometry = (mesh, smooth) => {
+/**
+ * Drawable geometry of a polygon mesh. `userData.face` tells which face each triangle belongs to.
+ * With `color` (the part's own), faces that have their own color show it.
+ */
+const meshGeometry = (mesh, smooth, color) => {
     const t = toTriangles(mesh, smooth);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(t.position, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(t.normal, 3));
     g.userData.face = t.face;
+    if (mesh.c && color) {
+        const tints = new Map();
+        const list = [];
+        t.face.forEach(k => {
+            const name = mesh.c[k] || color;
+            if (!tints.has(name)) tints.set(name, new THREE.Color(name));
+            const c = tints.get(name);
+            list.push(c.r, c.g, c.b, c.r, c.g, c.b, c.r, c.g, c.b);
+        });
+        g.setAttribute('color', new THREE.Float32BufferAttribute(list, 3));
+    }
     return g;
 };
 
@@ -138,14 +153,36 @@ const placePart = (obj, part) => {
         Math.max(0.0001, part.sz / 100));
 };
 
+/** The material of a part whose mesh has `painted` faces (their colors are in the geometry) or not. */
+const partMaterial = (part, lib, painted) => {
+    let material = lib.makeMaterial(part.material, part.color, 100);
+    if (painted) {
+        if (part.material === 'glow') {
+            material.dispose();
+            material = new THREE.MeshBasicMaterial();
+            material.color.setScalar(1.5);
+        } else {
+            material.color.set('#ffffff');
+        }
+        material.vertexColors = true;
+    }
+    material.side = THREE.DoubleSide;
+    material.shadowSide = THREE.DoubleSide;
+    material.polygonOffset = true;
+    material.polygonOffsetFactor = 1;
+    material.polygonOffsetUnits = 1;
+    return material;
+};
+
 /**
  * Build a part's three.js object.
  * @param {object} part the part
  * @param {{geometry: Function, makeMaterial: Function}} lib shape and material makers
  * @param {Function} onLoaded called when an imported mesh finishes loading
+ * @param {?object} model the whole model (for modifiers that use other parts)
  * @return {THREE.Object3D} the part (empty while a mesh loads)
  */
-const buildPart = (part, lib, onLoaded) => {
+const buildPart = (part, lib, onLoaded, model) => {
     let obj;
     if (part.kind === 'mesh') {
         obj = new THREE.Group();
@@ -159,13 +196,8 @@ const buildPart = (part, lib, onLoaded) => {
             obj.add(inner);
         }
     } else if (part.kind === 'poly') {
-        const material = lib.makeMaterial(part.material, part.color, 100);
-        material.side = THREE.DoubleSide;
-        material.shadowSide = THREE.DoubleSide;
-        material.polygonOffset = true;
-        material.polygonOffsetFactor = 1;
-        material.polygonOffsetUnits = 1;
-        obj = new THREE.Mesh(meshGeometry(part.mesh, part.smooth), material);
+        const mesh = meshWith(part, model);
+        obj = new THREE.Mesh(meshGeometry(mesh, part.smooth, part.color), partMaterial(part, lib, !!mesh.c));
         obj.castShadow = part.material !== 'glass' && part.material !== 'glow';
         obj.receiveShadow = true;
     } else {
@@ -188,7 +220,10 @@ const buildPart = (part, lib, onLoaded) => {
 const buildModel = (model, lib, onLoaded) => {
     const outer = new THREE.Group();
     const inner = new THREE.Group();
-    model.parts.forEach(part => inner.add(buildPart(part, lib, onLoaded)));
+    const helpers = helpersOf(model);
+    model.parts.forEach(part => {
+        if (!helpers.has(part.id)) inner.add(buildPart(part, lib, onLoaded, model));
+    });
     const c = model.center || [0, 0, 0];
     inner.position.set(-c[0], -c[1], -c[2]);
     outer.add(inner);
@@ -198,10 +233,30 @@ const buildModel = (model, lib, onLoaded) => {
 /** Free the materials of a built model (shared geometry and imported meshes stay cached). */
 const disposeModel = group => {
     group.traverse(o => {
+        if (o.isLineSegments) { // the edges of a ghost
+            o.geometry.dispose();
+            o.material.dispose();
+        }
         if (o.isMesh && o.userData.partId === undefined) return; // imported mesh internals
         if (o.isMesh && o.material && o.material.dispose) o.material.dispose();
         if (o.isMesh && o.geometry.userData.face) o.geometry.dispose();
     });
+};
+
+/** Bounds of what will really be there: no editing lines, and no parts that only cut others. */
+const boxOfParts = partsGroup => {
+    const box = new THREE.Box3();
+    const p = new THREE.Vector3();
+    partsGroup.updateWorldMatrix(true, true);
+    const visit = o => {
+        if (o.userData.helper) return;
+        const at = o.isMesh && o.geometry.attributes.position;
+        const n = at ? at.count : 0;
+        for (let i = 0; i < n; i++) box.expandByPoint(p.fromBufferAttribute(at, i).applyMatrix4(o.matrixWorld));
+        o.children.forEach(visit);
+    };
+    visit(partsGroup);
+    return box;
 };
 
 /**
@@ -210,7 +265,7 @@ const disposeModel = group => {
  * @return {{size: number[], center: number[]}} bounds
  */
 const measure = partsGroup => {
-    const box = new THREE.Box3().setFromObject(partsGroup, true);
+    const box = boxOfParts(partsGroup);
     if (box.isEmpty()) return {size: [100, 100, 100], center: [0, 0, 0]};
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
@@ -330,6 +385,7 @@ const copyPart = (part, patch) => {
 
 export {
     MAX_IMPORT,
+    boxOfParts,
     buildModel,
     buildPart,
     copyPart,
@@ -340,6 +396,7 @@ export {
     makePart,
     measure,
     meshGeometry,
+    partMaterial,
     modelFromObject,
     placePart,
     toPoly

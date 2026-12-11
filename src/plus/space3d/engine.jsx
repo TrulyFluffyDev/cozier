@@ -25,7 +25,7 @@ import downloadBlob from '../../lib/download-blob';
 import {
     BODIES, CAMERA_MODES, HITBOX_SHAPES, MATERIALS, PREFABS, SHAPES, addHudSprite, addObject, addPrefab, clearLog,
     getLog, getShowHitboxes, getSpace, getVersion, getWorld, isPlaying, makeObject, normalizeHitbox, print,
-    setShowHitboxes, setSpace, subscribe, touch, updateObject, updateWorld
+    setShowHitboxes, chooseSpace, subscribe, touch, updateObject, updateWorld
 } from './state';
 import {setState, usePlusState} from '../store';
 import {activateTab} from '../../reducers/editor-tab';
@@ -1021,7 +1021,7 @@ const Inspector = ({vm, focus, viewRef, onOpenLooks}) => {
         body = <WorldInspector vm={vm} />;
         items = [{label: 'Switch to a 2D project',
             hint: 'Hides the world. Your objects are kept, so you can switch back.',
-            onClick: () => setSpace('2d')}];
+            onClick: () => chooseSpace(vm, '2d')}];
     } else if (t.cozier3d) {
         title = t.sprite.name;
         items = shared.concat({label: 'Make it a HUD sprite',

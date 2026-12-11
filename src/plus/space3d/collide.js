@@ -10,58 +10,12 @@
  * - `unstick` how far to push two overlapping pieces apart (EPA)
  */
 
+import {add, apply, cross, dot, faceNormal, length, mul, normalize, rotation, scale, scaled, sub, triangulate} from './math';
+import {helpersOf, meshWith} from './modifiers';
+
 const SKIN = 0.003; // resting distance between surfaces (invisible, and below the 0.01 shown in reporters)
 const TOUCH = 1e-5;
-
-const rad = d => d * Math.PI / 180;
-const dot = (a, b) => (a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]);
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const scale = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
-const cross = (a, b) => [
-    (a[1] * b[2]) - (a[2] * b[1]),
-    (a[2] * b[0]) - (a[0] * b[2]),
-    (a[0] * b[1]) - (a[1] * b[0])
-];
-const length = a => Math.sqrt(dot(a, a));
-const normalize = a => {
-    const l = length(a);
-    return l > 0 ? scale(a, 1 / l) : [0, 1, 0];
-};
-
-/* ---------- Matrices (row-major 3×3) ---------- */
-
-const mul = (a, b) => {
-    const r = new Array(9);
-    for (let i = 0; i < 3; i++) {
-        for (let j = 0; j < 3; j++) {
-            r[(i * 3) + j] = (a[i * 3] * b[j]) + (a[(i * 3) + 1] * b[3 + j]) + (a[(i * 3) + 2] * b[6 + j]);
-        }
-    }
-    return r;
-};
-
-const apply = (m, v) => [
-    (m[0] * v[0]) + (m[1] * v[1]) + (m[2] * v[2]),
-    (m[3] * v[0]) + (m[4] * v[1]) + (m[5] * v[2]),
-    (m[6] * v[0]) + (m[7] * v[1]) + (m[8] * v[2])
-];
-
-/** Same turn order as the renderer: direction, then tilt, then roll ("YXZ"). */
-const rotation = (yaw, pitch, roll) => {
-    const y = -rad(yaw);
-    const x = rad(pitch);
-    const z = -rad(roll);
-    const [cy, sy, cx, sx, cz, sz] = [Math.cos(y), Math.sin(y), Math.cos(x), Math.sin(x), Math.cos(z), Math.sin(z)];
-    return mul(mul([cy, 0, sy, 0, 1, 0, -sy, 0, cy], [1, 0, 0, 0, cx, -sx, 0, sx, cx]),
-        [cz, -sz, 0, sz, cz, 0, 0, 0, 1]);
-};
-
-const scaled = (m, sx, sy, sz) => [
-    m[0] * sx, m[1] * sy, m[2] * sz,
-    m[3] * sx, m[4] * sy, m[5] * sz,
-    m[6] * sx, m[7] * sy, m[8] * sz
-];
+const MAX_EXACT = 8000; // faces; more detailed meshes collide with their outside shape
 
 /* ---------- Pieces ---------- */
 
@@ -217,54 +171,6 @@ const thin = pts => {
     return out;
 };
 
-const faceNormal = (v, f) => {
-    const n = [0, 0, 0];
-    for (let i = 0; i < f.length; i++) {
-        const a = f[i] * 3;
-        const b = f[(i + 1) % f.length] * 3;
-        n[0] += (v[a + 1] - v[b + 1]) * (v[a + 2] + v[b + 2]);
-        n[1] += (v[a + 2] - v[b + 2]) * (v[a] + v[b]);
-        n[2] += (v[a] - v[b]) * (v[a + 1] + v[b + 1]);
-    }
-    return normalize(n);
-};
-
-/**
- * Split a face into triangles (cuts off ears, so faces with notches work too).
- * @param {number[]} v mesh points
- * @param {number[]} f the face's corners
- * @param {number[]} n the face's normal
- * @return {Array<number[]>} triangles
- */
-const triangulate = (v, f, n) => {
-    if (f.length === 3) return [f];
-    const at = i => [v[i * 3], v[(i * 3) + 1], v[(i * 3) + 2]];
-    const turn = (a, b, c) => dot(n, cross(sub(at(b), at(a)), sub(at(c), at(b))));
-    const left = f.slice();
-    const out = [];
-    let tries = 0;
-    let i = 0;
-    while (left.length > 3 && tries <= left.length) {
-        const a = left[(i + left.length - 1) % left.length];
-        const b = left[i % left.length];
-        const c = left[(i + 1) % left.length];
-        const ear = turn(a, b, c) > 1e-9 && left.every(q => q === a || q === b || q === c ||
-            !(turn(a, b, q) > -1e-9 && turn(b, c, q) > -1e-9 && turn(c, a, q) > -1e-9));
-        if (ear) {
-            out.push([a, b, c]);
-            left.splice(i % left.length, 1);
-            tries = 0;
-        } else {
-            i++;
-            tries++;
-        }
-        i %= left.length;
-    }
-    // Whatever is left (or a twisted face that has no ears): a simple fan
-    for (let k = 1; k < left.length - 1; k++) out.push([left[0], left[k], left[k + 1]]);
-    return out;
-};
-
 /** Whether a mesh is a closed convex solid (then one piece is exact and fastest). */
 const isConvex = mesh => {
     if (mesh.f.length < 4 || mesh.f.length > 400) return false;
@@ -361,17 +267,19 @@ const colliderOf = o => {
     if (!hasParts(o)) return finish(shapePieces(o.shape, m, [0, 0, 0]));
     const exact = o.body === 'solid';
     const center = o.model.center || [0, 0, 0];
+    const helpers = helpersOf(o.model);
     let pieces = [];
     o.model.parts.forEach(part => {
+        if (helpers.has(part.id)) return; // only there to cut another part
         const c = apply(m, [part.x - center[0], part.y - center[1], part.z - center[2]]);
         const pm = mul(m, scaled(rotation(part.yaw, part.pitch, part.roll),
             part.sx / 100, part.sy / 100, part.sz / 100));
-        if (part.kind === 'shape') {
+        const changed = part.kind === 'poly' || (part.mods && part.mods.some(mod => mod.on));
+        const mesh = changed ? meshWith(part, o.model) : part.hull;
+        if (part.kind === 'shape' && !changed) {
             pieces = pieces.concat(shapePieces(part.shape, pm, c));
-        } else if (part.kind === 'poly') {
-            pieces = pieces.concat(meshPieces(part.mesh, pm, c, exact));
-        } else if (part.hull) {
-            pieces = pieces.concat(meshPieces(part.hull, pm, c, exact));
+        } else if (mesh) {
+            pieces = pieces.concat(meshPieces(mesh, pm, c, exact && mesh.f.length <= MAX_EXACT));
         } else {
             pieces = pieces.concat(shapePieces('box', pm, c));
         }
@@ -734,23 +642,11 @@ export {
     IDENTITY,
     POINT,
     SKIN,
-    add,
-    apply,
     boxesMeet,
     colliderOf,
-    cross,
-    dot,
-    faceNormal,
     gap,
     hitboxCollider,
-    length,
-    normalize,
-    rad,
-    rotation,
-    scale,
     separate,
-    sub,
     sweep,
-    touches,
-    triangulate
+    touches
 };

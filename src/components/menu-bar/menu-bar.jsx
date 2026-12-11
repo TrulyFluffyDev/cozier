@@ -30,8 +30,8 @@ import {
 } from '../../plus/store';
 import plusStyles from '../../plus/plus.css';
 import {toggleFocus} from '../../plus/look';
-import {setPendingSpace} from '../../plus/space3d/state';
-import SleeprButton from '../../plus/sleepr/sleepr-button.jsx';
+import {getSpace, setPendingSpace} from '../../plus/space3d/state';
+import SpaceButton from '../../plus/components/space-button.jsx';
 import cozierLogo from '../../plus/assets/cozier-logo.png';
 import {APP_NAME, APP_FULL_NAME} from '../../lib/brand.js';
 
@@ -268,12 +268,9 @@ class MenuBar extends React.Component {
         );
         this.props.onRequestCloseFile();
         if (readyToReplaceProject) {
-            // plus: Spaces, ask "2D or 3D?" first
-            const canSave = this.props.canSave && this.props.canCreateNew;
-            setPlusState({spacesDialog: {onPick: space => {
-                setPendingSpace(space);
-                this.props.onClickNew(canSave);
-            }}});
+            // plus: a new project stays in the space you're working in
+            setPendingSpace(getSpace());
+            this.props.onClickNew(this.props.canSave && this.props.canCreateNew);
         }
         this.props.onRequestCloseFile();
     }
@@ -954,8 +951,7 @@ class MenuBar extends React.Component {
                             onClick={openCommandPalette}
                         >
                             <div className={plusStyles.menuCommandButton}>
-                                <span aria-hidden="true">{'⌕'}</span>
-                                <span className={styles.collapsibleLabel}>{'Commands'}</span>
+                                <span>{'Commands'}</span>
                                 <span className={plusStyles.menuCommandKbd}>{`${MOD_KEY} K`}</span>
                             </div>
                         </div>
@@ -967,13 +963,15 @@ class MenuBar extends React.Component {
                             onClick={toggleFocus}
                         >
                             <div className={plusStyles.menuCommandButton}>
-                                <span aria-hidden="true">{'◧'}</span>
-                                <span className={styles.collapsibleLabel}>{'Focus'}</span>
+                                <span>{'Focus'}</span>
                             </div>
                         </div>
                     )}
                     {this.props.isPlayerOnly ? null : (
-                        <SleeprButton className={classNames(styles.menuBarItem, styles.hoverable)} />
+                        <SpaceButton
+                            className={classNames(styles.menuBarItem, styles.hoverable)}
+                            vm={this.props.vm}
+                        />
                     )}
 
                     <Divider className={styles.divider} />
