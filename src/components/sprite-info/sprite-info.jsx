@@ -20,6 +20,7 @@ import yIcon from './icon--y.svg';
 import showIcon from '!../../lib/tw-recolor/build!./icon--show.svg';
 import hideIcon from '!../../lib/tw-recolor/build!./icon--hide.svg';
 import ToggleButtons from '../toggle-buttons/toggle-buttons.jsx';
+import {SpriteAnchor} from '../../plus/components/anchor-picker.jsx';
 
 const BufferedInput = BufferedInputHOC(Input);
 
@@ -241,6 +242,12 @@ class SpriteInfo extends React.Component {
                             rotationStyle={this.props.rotationStyle}
                             onChangeDirection={this.props.onChangeDirection}
                             onChangeRotationStyle={this.props.onChangeRotationStyle}
+                        />
+                    </div>
+                    <div className={styles.group}>
+                        <SpriteAnchor
+                            name={this.props.name}
+                            disabled={this.props.disabled}
                         />
                     </div>
                 </div>

@@ -9,8 +9,9 @@ import DevicePreview from './device-preview.jsx';
 import PopoutStage from './popout-stage.jsx';
 import {SleeprDialog} from '../sleepr/sleepr-dialog.jsx';
 import {getSpace, subscribe as subscribeSpace} from '../space3d/state';
-import {getAction, registerActions, setState, usePlusState} from '../store';
+import {getAction, getState, registerActions, setState, usePlusState} from '../store';
 import {getProfiles, detectCategory, clampSize} from '../devices';
+import {installAnchors} from '../anchors';
 import {applyLookClasses, toggleFocus, toggleLook} from '../look';
 import {watchSpriteSwitch} from '../motion';
 import '../look.css';
@@ -82,6 +83,11 @@ const PlusLayer = props => {
     useEffect(() => {
         registerActions({toggleFocus, toggleLook});
     }, []);
+
+    // Screen anchors: UI sprites stay at their edge or corner when the screen changes shape
+    useEffect(() => {
+        installAnchors(vm, {isPlayerOnly, isPreviewing: () => getState().stageHost === 'device'});
+    }, [vm]);
 
     // In the player, use the stage size saved for this kind of device (phone, tablet...)
     useEffect(() => {

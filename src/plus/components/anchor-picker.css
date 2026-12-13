@@ -1,0 +1,52 @@
+.grid {
+    display: grid;
+    grid-template-columns: repeat(3, 0.75rem);
+    grid-template-rows: repeat(3, 0.625rem);
+    padding: 0.125rem 0.1875rem;
+    border: 1px solid var(--ui-black-transparent, rgba(0, 0, 0, 0.15));
+    border-radius: 0.25rem;
+    background: var(--input-background, #fff);
+    flex: none;
+}
+
+.cell {
+    position: relative;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+}
+
+.cell::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0.3125rem;
+    height: 0.3125rem;
+    margin: -0.15625rem 0 0 -0.15625rem;
+    border-radius: 50%;
+    background: var(--text-primary, #575e75);
+    opacity: 0.3;
+}
+
+.cell:hover::after {
+    opacity: 0.7;
+}
+
+.on::after {
+    width: 0.4375rem;
+    height: 0.4375rem;
+    margin: -0.21875rem 0 0 -0.21875rem;
+    background: var(--looks-secondary, #855cd6);
+    opacity: 1;
+}
+
+.disabled {
+    opacity: 0.45;
+}
+
+.disabled .cell {
+    cursor: default;
+}

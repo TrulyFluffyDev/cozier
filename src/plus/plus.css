@@ -1337,3 +1337,9 @@
     border: 0;
     border-radius: 0.5rem;
 }
+
+/* In 3D the game screen is scaled to fit the Game view, so a wide or tall screen shouldn't widen the whole page */
+:global(html.cozier-engine) [class*="gui_page-wrapper_"] {
+    min-width: 1024px !important;
+    min-height: 640px !important;
+}

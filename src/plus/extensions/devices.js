@@ -3,6 +3,7 @@
  */
 
 import {currentCategory, currentOrientation, isTouch, getProfiles, clampSize} from '../devices';
+import {ANCHORS, ANCHOR_NAMES, setAnchor} from '../anchors';
 
 const EXTENSION_ID = 'cozierDevices';
 
@@ -82,9 +83,23 @@ const createDevices = vm => {
                         opcode: 'useDeviceSize',
                         blockType: 'command',
                         text: 'use the stage size saved for this device'
+                    },
+                    '---',
+                    {
+                        opcode: 'anchorTo',
+                        blockType: 'command',
+                        text: 'anchor me and my clones to [ANCHOR] of the screen',
+                        filter: ['sprite'],
+                        arguments: {
+                            ANCHOR: {type: 'string', menu: 'anchor', defaultValue: 'top left'}
+                        }
                     }
                 ],
                 menus: {
+                    anchor: {
+                        acceptReporters: true,
+                        items: ANCHORS.map(a => ({text: a === 'center' ? 'the middle (no anchor)' : a, value: a}))
+                    },
                     type: {
                         acceptReporters: true,
                         items: [
@@ -124,6 +139,12 @@ const createDevices = vm => {
 
         setStageSize (args) {
             vm.setStageSize(clampSize(args.W), clampSize(args.H));
+        }
+
+        anchorTo (args, util) {
+            const anchor = String(args.ANCHOR).toLowerCase()
+                .trim();
+            setAnchor(util.target.sprite.clones[0] || util.target, ANCHOR_NAMES[anchor] ? anchor : 'center');
         }
 
         useDeviceSize () {

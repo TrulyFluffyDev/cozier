@@ -28,6 +28,7 @@ import {importFiles} from './place-models';
 import {FACES} from './flat';
 import {colliderOf} from './collide';
 import {PINS, editHud, isPinned, pinTo} from './hud';
+import {AnchorGrid} from '../components/anchor-picker.jsx';
 import downloadBlob from '../../lib/download-blob';
 import DragConstants from '../../lib/drag-constants';
 import DropAreaHOC from '../../lib/drop-area-hoc.jsx';
@@ -1128,6 +1129,12 @@ const HudInspector = ({vm, target}) => {
                         value={target.direction}
                         onChange={v => set(() => target.setDirection(v))}
                     />
+                </Row>
+                <Row
+                    label="Anchor"
+                    hint="Stays this far from that edge or corner when the game screen is another shape. Clones too."
+                >
+                    <AnchorGrid target={target.isOriginal ? target : target.sprite.clones[0]} />
                 </Row>
             </Section>
         </React.Fragment>
