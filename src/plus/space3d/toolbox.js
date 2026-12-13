@@ -7,6 +7,7 @@
  */
 import {getSpace} from './state';
 import {ANIM_ID, CAMERA_ID, FLAT_ID, HUD_ID, OBJECT_ID, PHYSICS_ID} from './blocks';
+import {LIGHT_ID} from './blocks-light';
 
 const ONLY_2D = ['cozierPhysics', 'cozierAnimation'];
 
@@ -19,7 +20,7 @@ const filterCategories = (categories, target) => {
     const space = getSpace();
     let hidden;
     if (space !== '3d') {
-        hidden = [OBJECT_ID, PHYSICS_ID, ANIM_ID, FLAT_ID, CAMERA_ID, HUD_ID];
+        hidden = [OBJECT_ID, PHYSICS_ID, ANIM_ID, FLAT_ID, CAMERA_ID, HUD_ID, LIGHT_ID];
     } else if (target && target.cozier3d) {
         hidden = target.cozier3d.shape === 'sprite' ? ['cozierPhysics', HUD_ID, ANIM_ID] : ONLY_2D.concat(HUD_ID, FLAT_ID);
     } else if (!target || target.isStage) {

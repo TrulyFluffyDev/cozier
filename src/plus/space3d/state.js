@@ -10,6 +10,7 @@
  */
 import {emptySprite} from '../../lib/empty-assets';
 import {HUD_DEFAULTS, editHud, resetHud} from './hud';
+import {LIGHT_NAMES, normalizeLight, normalizeLighting} from './lighting';
 import {script, scripts} from './code';
 
 const KEY = 'cozier3d';
@@ -69,7 +70,7 @@ const OBJECT_DEFAULTS = {
 
 const listeners = new Set();
 let space = '2d';
-let world = JSON.parse(JSON.stringify(WORLD_DEFAULTS));
+let world = Object.assign(JSON.parse(JSON.stringify(WORLD_DEFAULTS)), {lighting: normalizeLighting(null)});
 let version = 0;
 let selected = null; // target id selected in the 3D editor
 let logLines = [];
@@ -174,6 +175,7 @@ const normalizeWorld = raw => {
     const w = Object.assign({}, WORLD_DEFAULTS, raw || {});
     w.camera = Object.assign({}, WORLD_DEFAULTS.camera, (raw && raw.camera) || {});
     if (!CAMERA_MODES.includes(w.camera.mode)) w.camera.mode = 'follow';
+    w.lighting = normalizeLighting(raw && raw.lighting);
     return w;
 };
 
@@ -248,6 +250,34 @@ const updateWorld = patch => {
     world = Object.assign({}, world, patch, {camera});
     notify();
 };
+
+/** Change the lighting settings (lighting.js). */
+const updateLighting = patch => updateWorld({lighting: Object.assign({}, world.lighting, patch)});
+
+/** Change one light, found by id or name. */
+const updateLight = (idOrName, patch) => {
+    const lights = world.lighting.lights;
+    const at = lights.findIndex(l => l.id === idOrName);
+    const k = at >= 0 ? at : lights.findIndex(l => l.name === idOrName);
+    if (k < 0) return null;
+    const next = lights.slice();
+    next[k] = Object.assign({}, lights[k], patch);
+    updateLighting({lights: next});
+    return next[k];
+};
+
+/** Add a light of a kind (point, spot, area) and give back its id. */
+const addLight = (kind, patch) => {
+    const names = new Set(world.lighting.lights.map(l => l.name));
+    let name = LIGHT_NAMES[kind] || 'Light';
+    for (let i = 2; names.has(name); i++) name = `${LIGHT_NAMES[kind] || 'Light'}${i}`;
+    const light = normalizeLight(Object.assign({kind, name}, kind === 'spot' ? {y: 300, pitch: -70} : null,
+        kind === 'area' ? {y: 250, pitch: -90, power: 100} : null, patch));
+    updateLighting({lights: world.lighting.lights.concat(light)});
+    return light.id;
+};
+
+const removeLight = id => updateLighting({lights: world.lighting.lights.filter(l => l.id !== id)});
 
 /** Change an object's data and refresh the UI. */
 const updateObject = (target, patch) => {
@@ -813,6 +843,10 @@ export {
     isHiddenIn2D,
     getWorld,
     updateWorld,
+    updateLighting,
+    updateLight,
+    addLight,
+    removeLight,
     updateObject,
     getSelected,
     setSelected,

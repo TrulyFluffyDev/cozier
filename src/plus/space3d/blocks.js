@@ -5,6 +5,7 @@
  * - Camera & World: camera modes, sky, time of day, fog, output
  * - Animation 3D and 2.5D: see blocks-play.js
  * - HUD: text, bars and screen corners for 2D sprites drawn over the game
+ * - Lighting: looks, sun and sky, screen effects and placed lights (blocks-light.js)
  * They only show in 3D projects (see toolbox filtering in toolbox.js).
  */
 import {
@@ -20,6 +21,7 @@ import {
     bumped, forward, frameScale, frameTime, hitBy, inHitbox, jump as jumpBody, move, raycast, touching
 } from './physics';
 import {PINS, editHud, pinTo, showHud} from './hud';
+import {LIGHT_ID, createLightBlocks} from './blocks-light';
 
 const OBJECT_ID = 'cozier3d';
 const PHYSICS_ID = 'cozier3dPhysics';
@@ -1252,6 +1254,7 @@ const SPACE3D_EXTENSIONS = [
     [ANIM_ID, withRedraw(createAnimationBlocks)],
     [FLAT_ID, withRedraw(createFlatBlocks)],
     [CAMERA_ID, withRedraw(createCameraBlocks)],
+    [LIGHT_ID, withRedraw(createLightBlocks)],
     [HUD_ID, withRedraw(createHudBlocks)]
 ];
 

@@ -6,8 +6,9 @@ import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {TransformControls} from 'three/examples/jsm/controls/TransformControls.js';
 
 import Nav, {VIEWS} from './nav';
-import {THREE, LAYER_EDITOR, addView, getWorldScene, pickWith} from './render';
-import {touch} from './state';
+import {THREE, LAYER_EDITOR, LAYER_LIGHTS, addView, getWorldScene, pickWith} from './render';
+import {getWorld, touch} from './state';
+import {applyTone} from './post';
 import {setState} from '../store';
 
 const deg = r => r * 180 / Math.PI;
@@ -31,6 +32,7 @@ class EditorView {
 
         this.camera = new THREE.PerspectiveCamera(55, 1, 2, 60000);
         this.camera.layers.enable(LAYER_EDITOR);
+        this.camera.layers.enable(LAYER_LIGHTS);
         this.camera.position.set(900, 750, 1100);
 
         this.orbit = new OrbitControls(this.camera, this.canvas);
@@ -249,6 +251,7 @@ class EditorView {
         }
         this.nav.draw();
         this.world.lookFrom(this.camera);
+        if (getWorld().lighting) applyTone(this.renderer, getWorld().lighting);
         this.renderer.render(this.world.scene, this.camera);
     }
 

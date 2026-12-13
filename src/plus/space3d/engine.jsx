@@ -19,6 +19,7 @@ import {start as startRenderer} from './render';
 import Splitters from './splitters.jsx';
 import ModelView from './model-view.jsx';
 import AnimateView from './animate-view.jsx';
+import LightingView from './lighting-view.jsx';
 import SpriteBar, {is2D, isFlat} from './sprite-bar.jsx';
 import {TexturePanel} from './model-panels.jsx';
 import {hasModel} from './model';
@@ -99,6 +100,7 @@ const VIEWS = [
     {id: 0, label: 'Code'},
     {id: 'model', label: 'Model'},
     {id: 'animate', label: 'Animate'},
+    {id: 'lighting', label: 'Lighting'},
     {id: 1, label: '2D Sprites'},
     {id: 2, label: 'Sounds'},
     {id: 3, label: 'Particles'}
@@ -1591,7 +1593,7 @@ const useGameScreen = vm => {
 
 /* ---------- Engine ---------- */
 
-const OWN_VIEWS = ['scene', 'game', 'model', 'animate'];
+const OWN_VIEWS = ['scene', 'game', 'model', 'animate', 'lighting'];
 const MODEL_VIEWS = ['model', 'animate'];
 /** Objects with a shape of their own, so not the 2D ones. */
 const isSolid = t => !!(t && t.cozier3d && !isFlat(t));
@@ -1621,7 +1623,7 @@ const Engine = ({vm, activeTabIndex, onActivateTab, onOpenLibrary, onFullScreen}
         root.classList.toggle('cozier-engine-scene', OWN_VIEWS.includes(view));
         root.classList.toggle('cozier-game-view', view === 'game');
         // Animations, models and particles have settings of their own on the right
-        root.classList.toggle('cozier-model-view', MODEL_VIEWS.includes(view) || shownView === 3);
+        root.classList.toggle('cozier-model-view', MODEL_VIEWS.includes(view) || view === 'lighting' || shownView === 3);
         root.classList.toggle('cozier-sprites-view', shownView === 1);
         return () => {
             root.classList.remove('cozier-engine-scene');
@@ -1744,6 +1746,7 @@ const Engine = ({vm, activeTabIndex, onActivateTab, onOpenLibrary, onFullScreen}
                     onImport={files => importFiles(vm, files).then(made => made.length && vm.setEditingTarget(made[0].id))}
                 />
             ) : null}
+            {view === 'lighting' ? <LightingView vm={vm} /> : null}
             {view === 'model' && editingObject ? (
                 <ModelView
                     key={editingObject.id}

@@ -17,9 +17,14 @@ import {facesOf, placeAt, poseOf as animPoseOf} from './animator';
 import {rotation} from './math';
 import {applyEffects, clearEffects, effectsKey} from './effects';
 import {EYES} from './hits';
+import {LightRig} from './light-rig';
+import {Post} from './post';
+import {getSolo, kelvinToHex, normalizeLighting} from './lighting';
 
 const LAYER_EDITOR = 1;
 const LAYER_SELF = 2; // whoever the camera looks through
+const LAYER_LIGHTS = 3; // markers of placed lights: the Scene and Lighting views see them
+const LAYER_LIGHT_VIEW = 4; // only the Lighting view: its grid and handles
 
 const geometries = {};
 const geometry = shape => {
@@ -218,6 +223,7 @@ class World {
         this.worldKey = '';
         this.focus = new THREE.Vector3();
         this.hitLines = new HitLines(this.scene);
+        this.rig = new LightRig(this.scene, LAYER_LIGHTS);
     }
 
     /**
@@ -226,47 +232,79 @@ class World {
      */
     applyWorld () {
         const w = getWorld();
+        const g = w.lighting || normalizeLighting(null);
+        const solo = getSolo();
+        const lit = id => (solo === null || solo === id ? 1 : 0) * (g[`${id}On`] === false ? 0 : 1);
         // Shadows follow the camera in whole steps, so their edges don't crawl
         const at = new THREE.Vector3(Math.round(this.focus.x / 100) * 100, Math.round(this.focus.y / 100) * 100,
             Math.round(this.focus.z / 100) * 100);
-        const key = JSON.stringify([Object.assign({}, w, {camera: 0}), at.x, at.y, at.z]);
+        const key = JSON.stringify([Object.assign({}, w, {camera: 0}), at.x, at.y, at.z, solo]);
         if (key === this.worldKey) return false;
         this.worldKey = key;
         const light = daylight(w.time);
         const night = '#0d1630';
         const dusk = Math.max(0, 1 - (Math.abs(Math.sin((w.time - 6) / 12 * Math.PI)) * 3));
-        const skyTop = mix(night, w.sky, light);
-        const horizon = mix(mix(night, w.horizon, light), '#ffb37a', dusk * 0.6);
-        const ground = mix(horizon, '#6d6a62', 0.08);
-        const skyKey = `${skyTop.getHexString()}|${horizon.getHexString()}`;
+        const studio = g.sky === 'studio';
+        const skyTop = studio ? new THREE.Color('#3a3e45') : mix(night, w.sky, light);
+        const horizon = studio ? new THREE.Color('#2a2d33') :
+            mix(mix(night, w.horizon, light), '#ffb37a', dusk * 0.6);
+        const ground = studio ? new THREE.Color('#1d1f23') : mix(horizon, '#6d6a62', 0.08);
+        // Sun moves east to west through the day, along a path you can turn
+        const a = (w.time - 6) / 12 * Math.PI;
+        const turn = THREE.MathUtils.degToRad(g.sunTurn);
+        const up = new THREE.Vector3(0, 1, 0);
+        const sky = new THREE.Vector3(Math.cos(a) * 0.8, Math.max(-0.03, Math.sin(a)), 0.45).normalize()
+            .applyAxisAngle(up, turn);
+        const dir = new THREE.Vector3(Math.cos(a) * 0.8, Math.max(0.15, Math.sin(a)), 0.45).normalize()
+            .applyAxisAngle(up, turn);
+        const sunColor = g.sunKelvin > 0 ? new THREE.Color(kelvinToHex(g.sunKelvin)) : mix('#ffffff', '#ffb070', dusk * 0.8);
+        // What's behind everything: a gradient, the real sky, or a studio
+        // (the real sky has no stars: once the sun is well down, the night gradient takes over)
+        const real = g.sky === 'atmosphere' && Math.sin(a) > -0.08;
+        this.rig.setAtmosphere(real, sky, g.haze);
+        const skyKey = real ? 'real' : `${skyTop.getHexString()}|${horizon.getHexString()}|${ground.getHexString()}`;
         if (skyKey !== this.skyKey) {
             this.skyKey = skyKey;
-            if (this.scene.background) this.scene.background.dispose();
-            const tex = skyTexture(`#${skyTop.getHexString()}`, `#${horizon.getHexString()}`,
+            if (this.scene.background && this.scene.background.dispose) this.scene.background.dispose();
+            this.scene.background = real ? null : skyTexture(`#${skyTop.getHexString()}`, `#${horizon.getHexString()}`,
                 `#${ground.getHexString()}`);
-            this.scene.background = tex;
-            this.scene.environment = tex;
         }
-        this.scene.environmentIntensity = 0.35 + (0.4 * light);
+        // Light and reflections from the sky
+        const sunUp = Math.sin(a) > 0 ? light : 0.05;
+        this.rig.setEnvironment({mode: studio ? 'studio' : 'sky',
+            top: skyTop,
+            horizon,
+            ground,
+            sun: sky,
+            sunColor: sunColor.clone().multiplyScalar(sunUp * w.sun / 100)},
+        (0.35 + (0.4 * light)) * (g.env / 100) * lit('sky'));
         this.hemi.color.copy(mix(night, w.sky, light)).lerp(new THREE.Color('#ffffff'), 0.5);
+        if (studio) this.hemi.color.set('#ffffff');
         this.hemi.groundColor.copy(ground);
-        this.hemi.intensity = (w.ambient / 100) * (0.35 + (0.9 * light));
-        // Sun moves east to west through the day
-        const a = (w.time - 6) / 12 * Math.PI;
-        const dir = new THREE.Vector3(Math.cos(a) * 0.8, Math.max(0.15, Math.sin(a)), 0.45).normalize();
+        this.hemi.intensity = (w.ambient / 100) * (0.35 + (0.9 * light)) * lit('sky');
         this.sun.position.copy(at).addScaledVector(dir, 2500);
         this.sun.target.position.copy(at);
-        this.sun.intensity = (w.sun / 100) * 2.4 * Math.max(0.05, Math.sin(a) > 0 ? light : 0.05);
-        this.sun.color.copy(mix('#ffffff', '#ffb070', dusk * 0.8));
+        this.sun.intensity = (w.sun / 100) * 2.4 * Math.max(0.05, sunUp) * lit('sun');
+        this.sun.color.copy(sunColor);
         this.sun.castShadow = !!w.shadows;
+        this.rig.setShadows(this.sun, g);
+        // Fog: fades with distance, or thick haze that swallows things far away
+        const fogColor = g.fogColor ? new THREE.Color(g.fogColor) : horizon;
         if (w.fog) {
-            if (!this.scene.fog) this.scene.fog = new THREE.Fog(horizon, 100, 1000);
-            this.scene.fog.color.copy(horizon);
-            this.scene.fog.near = w.fogDistance * 0.3;
-            this.scene.fog.far = w.fogDistance;
+            const haze = g.fogKind === 'haze';
+            if (this.scene.fog && !!this.scene.fog.isFogExp2 !== haze) this.scene.fog = null;
+            if (!this.scene.fog) this.scene.fog = haze ? new THREE.FogExp2(fogColor, 0.001) : new THREE.Fog(fogColor, 100, 1000);
+            this.scene.fog.color.copy(fogColor);
+            if (haze) {
+                this.scene.fog.density = 1.5 / Math.max(50, w.fogDistance);
+            } else {
+                this.scene.fog.near = w.fogDistance * 0.3;
+                this.scene.fog.far = w.fogDistance;
+            }
         } else {
             this.scene.fog = null;
         }
+        this.rig.setLights(g.lights);
         return true;
     }
 
@@ -361,6 +399,7 @@ class World {
         const outlined = objectTargets(runtime).filter(t => t.visible && (all ||
             (!isPlaying() && t === getVm().editingTarget && (t.cozier3d.hitbox || t.cozier3d.hitboxes))));
         if (this.hitLines.show(outlined)) changed = true;
+        if (this.rig.update(runtime, performance.now() / 1000)) changed = true;
         return this.applyWorld() || changed;
     }
 
@@ -643,7 +682,8 @@ class GameView {
         const eyes = cam.mode === 'eyes' && findObject(this.vm.runtime, cam.target);
         const self = eyes && world.meshes.get(eyes);
         if (self) self.mesh.traverse(m => m.layers.set(LAYER_SELF));
-        this.renderer.render(world.scene, this.camera);
+        if (!this.post) this.post = new Post(this.renderer, world.scene, this.camera);
+        this.post.render(getWorld().lighting || normalizeLighting(null));
         if (self) self.mesh.traverse(m => m.layers.set(0));
         this.updateLabels();
     }
@@ -743,6 +783,8 @@ const getGameCamera = () => game && game.camera;
 export {
     THREE,
     LAYER_EDITOR,
+    LAYER_LIGHTS,
+    LAYER_LIGHT_VIEW,
     LIB,
     start,
     addView,
