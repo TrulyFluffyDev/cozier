@@ -242,8 +242,78 @@ const cleanClips = (clips, path) => clips.filter(clip => clip.duration > 0.02 &&
     return clip;
 });
 
+/**
+ * Some files give every mesh its own copy of the same bones (game models often do), and the FBX reader can chain
+ * those copies inside each other. Build one clean set of bones, put every mesh on it, and drop the copies: then
+ * posing and animating moves every mesh together.
+ * @param {THREE.Object3D} scene the model
+ */
+const shareBones = scene => {
+    const skinned = [];
+    const all = [];
+    scene.traverse(o => {
+        if (o.isSkinnedMesh && o.skeleton) skinned.push(o);
+        if (o.isBone) all.push(o);
+    });
+    const names = new Set(all.map(b => b.name));
+    if (!skinned.length || names.size === all.length || names.has('')) return;
+    scene.updateMatrixWorld(true);
+    // One of each: from the mesh with the most points, then whatever else there is
+    const main = skinned.slice().sort((a, b) => b.geometry.attributes.position.count - a.geometry.attributes.position.count)[0];
+    const pick = new Map();
+    main.skeleton.bones.concat(all).forEach(b => {
+        if (!pick.has(b.name)) pick.set(b.name, b);
+    });
+    // What each hangs from: the nearest bone above it with another name (copies of itself don't count)
+    const above = b => {
+        for (let p = b.parent; p && p.isBone; p = p.parent) if (p.name !== b.name) return p.name;
+        return null;
+    };
+    const made = new Map();
+    pick.forEach((b, name) => {
+        const bone = new THREE.Bone();
+        bone.name = name;
+        bone.userData.world = b.matrixWorld.clone();
+        made.set(name, bone);
+    });
+    const tops = [];
+    made.forEach((bone, name) => {
+        const up = above(pick.get(name));
+        const parent = up && made.get(up);
+        let loop = parent;
+        while (loop && loop !== bone) loop = loop.parent;
+        if (parent && !loop) parent.add(bone);
+        else tops.push(bone);
+    });
+    // Where the copies were in the scene: the first one's parent that isn't a bone
+    const first = all.find(b => !(b.parent && b.parent.isBone));
+    const home = (first && first.parent) || scene;
+    const place = (bone, parentWorld) => {
+        const local = parentWorld.clone().invert()
+            .multiply(bone.userData.world);
+        local.decompose(bone.position, bone.quaternion, bone.scale);
+        bone.children.forEach(c => c.isBone && place(c, bone.userData.world));
+        delete bone.userData.world;
+    };
+    home.updateMatrixWorld(true);
+    tops.forEach(bone => {
+        place(bone, home.matrixWorld);
+        home.add(bone);
+    });
+    // Anything else that hung on the copies moves to the new bones
+    all.forEach(b => b.children.slice().forEach(c => {
+        if (!c.isBone && made.has(b.name)) made.get(b.name).attach(c);
+    }));
+    skinned.forEach(mesh => {
+        const bones = mesh.skeleton.bones.map(b => made.get(b.name));
+        mesh.bind(new THREE.Skeleton(bones, mesh.skeleton.boneInverses), mesh.bindMatrix);
+    });
+    all.forEach(b => b.removeFromParent());
+};
+
 const readModel = async ({path, file}, folder) => {
     const {scene, clips, info} = await readers[extOf(path)](file, path, folder);
+    shareBones(scene);
     const extra = [];
     const bones = new Set();
     let meshes = 0;
@@ -626,6 +696,17 @@ const importModels = async (list, sure) => {
         const {models: found, lost} = shareClips(reads);
         lost.forEach(r => notes.push(`${stemOf(r.path)} has ${r.clips.length ? 'an animation for another model' : 'nothing to show'}.`));
         await dress(found, folder);
+        // As in Blender: a textured .fbx shows its texture. Colors on its points are masks in game files, not colors
+        found.filter(r => extOf(r.path) === 'fbx').forEach(r => r.scene.traverse(o => {
+            if (!o.isMesh || !o.geometry.attributes.color) return;
+            const materials = [].concat(o.material).filter(Boolean);
+            if (!materials.some(m => m.map)) return;
+            o.geometry.deleteAttribute('color');
+            materials.forEach(m => {
+                m.vertexColors = false;
+                m.needsUpdate = true;
+            });
+        }));
         // Things from one kit keep their sizes next to each other: the middle one is as big as a cube
         found.forEach(r => {
             r.box = boundsOf(r.scene);
@@ -658,4 +739,127 @@ const importModels = async (list, sure) => {
     }
 };
 
-export {ACCEPT, FORMATS, importModels, isModel};
+
+/* ---------- Animations for a model that's here already ---------- */
+
+/** A bone's name without what each program adds: "mixamorig:LeftArm", "Bip001 L UpperArm", "b__L_Arm"... */
+// The same bone under the names different programs give it
+const SAME_BONE = {arm: 'upperarm',
+    lowerarm: 'forearm',
+    upleg: 'thigh',
+    upperleg: 'thigh',
+    leg: 'calf',
+    lowerleg: 'calf',
+    shin: 'calf',
+    shoulder: 'clavicle',
+    toebase: 'toe',
+    toe0: 'toe',
+    hips: 'pelvis'};
+
+const boneKey = name => {
+    let n = String(name).replace(/^.*[:|]/, '')
+        .replace(/^(mixamorig\d*|ref[_ ]?bip\d*|bip\d*|b[_ ]+|def|org|valvebiped)[_\- .]*/i, '');
+    let side = '';
+    const word = n.match(/left|right/i);
+    // Left or right: a word, or an L or R on its own ("L Hand", "Hand_R", "LHand")
+    const letter = !word && n.match(/(^|[^A-Za-z])([LRlr])(?=[^a-z]|$)/);
+    if (word) {
+        side = word[0][0].toLowerCase();
+        n = n.replace(word[0], '');
+    } else if (letter) {
+        side = letter[2].toLowerCase();
+        n = n.slice(0, letter.index + letter[1].length) + n.slice(letter.index + letter[0].length);
+    }
+    const rest = n.replace(/[^a-z0-9]/gi, '').toLowerCase();
+    return side + (SAME_BONE[rest] || rest);
+};
+
+const bonesBox = (scene, nodes) => {
+    scene.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    nodes.forEach(o => box.expandByPoint(o.getWorldPosition(new THREE.Vector3())));
+    return box;
+};
+
+/**
+ * Read the animations in some files and give them to a model, bone to bone by name. Works for files with only an
+ * animation in them (like from Mixamo), and for other files of the same character.
+ * @param {Array<{path: string, file: Blob}>} list the files
+ * @param {object} model the model that gets them (it needs bones)
+ * @return {Promise<{anims: object[], notes: string[]}>} the new animations, ready to add to `model.anims`
+ */
+const importAnimations = async (list, model) => {
+    const bones = model.bones || [];
+    if (!bones.length) throw new Error('this model has no bones to animate. Add a rig in the Model tab first.');
+    const owner = model.parts.find(p => bones.some(b => b.of === p.id)) || {fit: 1,
+        offset: [0, 0, 0],
+        x: 0,
+        y: 0,
+        z: 0,
+        yaw: 0,
+        pitch: 0,
+        roll: 0,
+        sx: 100,
+        sy: 100,
+        sz: 100};
+    const byKey = new Map();
+    bones.forEach(b => {
+        const k = boneKey(b.name);
+        if (k && !byKey.has(k)) byKey.set(k, b);
+    });
+    const tips = bones.map(b => [b.joint.x, b.joint.y, b.joint.z]);
+    const height = Math.max(1, ...[0, 1, 2].map(i => Math.max(...tips.map(t => t[i])) - Math.min(...tips.map(t => t[i]))));
+    const files = await unpack(list);
+    const folder = new Folder(files);
+    const anims = [];
+    const notes = [];
+    try {
+        await folder.prepare();
+        for (const f of files.filter(x => isModel(x.path))) {
+            let read;
+            try {
+                read = await readModel(f, folder);
+            } catch (e) {
+                notes.push(`Couldn't read ${stemOf(f.path)}: ${e.message || e}`);
+                continue;
+            }
+            if (!read.clips.length) {
+                notes.push(`${stemOf(f.path)} has no animation in it.`);
+                continue;
+            }
+            const nodes = jointNodes(read.scene, read.clips);
+            const names = nodes.map(o => o.name);
+            const matched = nodes.filter(o => byKey.has(boneKey(o.name))).length;
+            if (!matched) {
+                notes.push(`The bones in ${stemOf(f.path)} don't match this model's.`);
+                continue;
+            }
+            // Its skeleton made as big as this model's, standing where it stands
+            const box = bonesBox(read.scene, nodes);
+            const size = box.getSize(new THREE.Vector3());
+            const fit = height / Math.max(1e-6, size.x, size.y, size.z) / ((owner.sy || 100) / 100);
+            const part = Object.assign({}, owner, {fit, offset: box.getCenter(new THREE.Vector3()).toArray()});
+            nodes.forEach((o, i) => {
+                o.name = `cozier_${i}`;
+            });
+            const rig = readRig(read.scene, part, nodes, names, read.clips);
+            rig.anims.forEach(anim => {
+                const keys = {};
+                Object.keys(anim.keys).forEach(id => {
+                    const i = rig.bones.findIndex(b => b.id === id);
+                    const to = i >= 0 && byKey.get(boneKey(names[i]));
+                    if (to && !keys[to.id]) keys[to.id] = anim.keys[id];
+                });
+                if (!Object.keys(keys).length) return;
+                const name = uniqueName((model.anims || []).concat(anims), anim.name || stemOf(f.path));
+                anims.push(Object.assign({}, anim, {keys, name}));
+            });
+            if (matched < nodes.length / 2) notes.push(`Only ${matched} of ${nodes.length} bones in ${stemOf(f.path)} match: some parts stay still.`);
+        }
+    } finally {
+        folder.dispose();
+    }
+    return {anims, notes};
+};
+
+export {ACCEPT, FORMATS, boneKey, importAnimations, importModels, isModel};

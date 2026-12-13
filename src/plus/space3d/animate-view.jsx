@@ -12,7 +12,7 @@ import PoseEditor from './pose-editor';
 import Timeline, {times} from './timeline.jsx';
 import {NumberField, Row, Section, Select, Toggle} from './fields.jsx';
 import {hasModel, modelFromObject} from './model';
-import {ACCEPT} from './import-model';
+import {ACCEPT, importAnimations} from './import-model';
 import {pickedFiles} from './gather-files';
 import {
     EASING_NAMES, PRESETS, REST, ROLES, ROOT, changeKeys, connect, copyPose, emptyAnim, jointOf, jointsOf, makePreset,
@@ -20,7 +20,7 @@ import {
 } from './rig';
 import {attachParts, patchJoint} from './bones';
 import {BonePanel, ControlPanel} from './rig-panels.jsx';
-import {objectTargets, touch} from './state';
+import {objectTargets, print, touch} from './state';
 import styles from './engine.css';
 
 const TOOLS = [
@@ -40,6 +40,7 @@ const AnimateView = ({target, vm, onImport}) => {
     const viewRef = useRef(null);
     const fileRef = useRef(null);
     const folderRef = useRef(null);
+    const animFileRef = useRef(null);
     const undoRef = useRef([]);
     const redoRef = useRef([]);
     const overRef = useRef(false);
@@ -250,6 +251,33 @@ const AnimateView = ({target, vm, onImport}) => {
     useEffect(() => viewRef.current && viewRef.current.setPose(tool === 'joint' && !playing ? {} : pose),
         [model, anim, time, tool, playing]);
     useEffect(() => viewRef.current && viewRef.current.select(selected), [selected]);
+    // Expression keys show where the playhead is
+    const facesAt = t => {
+        const out = {};
+        ((anim && anim.faces) || []).forEach(k => {
+            if (k.t <= t + 1e-6) out[k.set] = k.item;
+        });
+        return out;
+    };
+    useEffect(() => viewRef.current && viewRef.current.setFaces(facesAt(time)), [time, anim, model]);
+    const keyFace = (set, item) => {
+        const t = Math.round(time * 1000) / 1000;
+        const faces = ((anim && anim.faces) || []).filter(k => !(k.set === set && Math.abs(k.t - t) < 1e-3));
+        if (item !== null) faces.push({t, set, item});
+        changeAnim(Object.assign({}, anim, {faces: faces.sort((a, b) => a.t - b.t)}));
+    };
+    const importAnims = async files => {
+        try {
+            const {anims: found, notes} = await importAnimations(files, model);
+            notes.forEach(print);
+            if (!found.length) return;
+            withAnims(anims.concat(found));
+            setAnimId(found[0].id);
+            print(`Imported ${found.length} animation${found.length > 1 ? 's' : ''}: ${found.map(a => a.name).join(', ')}`);
+        } catch (e) {
+            print(`Couldn't import animations: ${e.message || e}`);
+        }
+    };
     useEffect(() => viewRef.current && viewRef.current.setMode(tool), [tool]);
     useEffect(() => viewRef.current && viewRef.current.setBones(bones && !playing), [bones, playing]);
 
@@ -349,6 +377,7 @@ const AnimateView = ({target, vm, onImport}) => {
                     value={target.id}
                     onChange={e => {
                         if (e.target.value === 'import') fileRef.current.click();
+                        else if (e.target.value === 'anims') animFileRef.current.click();
                         else if (e.target.value === 'folder') folderRef.current.click();
                         else vm.setEditingTarget(e.target.value);
                     }}
@@ -361,7 +390,19 @@ const AnimateView = ({target, vm, onImport}) => {
                     ))}
                     <option value="import">{'Import a model…'}</option>
                     <option value="folder">{'Import a folder…'}</option>
+                    <option value="anims">{'Import animations for this model…'}</option>
                 </select>
+                <input
+                    ref={animFileRef}
+                    type="file"
+                    accept={ACCEPT}
+                    multiple
+                    hidden
+                    onChange={e => {
+                        importAnims(pickedFiles(e.target.files));
+                        e.target.value = '';
+                    }}
+                />
                 <input
                     ref={fileRef}
                     type="file"
@@ -525,6 +566,27 @@ const AnimateView = ({target, vm, onImport}) => {
                                         onChange={loop => changeAnim(Object.assign({}, anim, {loop}))}
                                     />
                                 </Row>
+                            </Section>
+                        ) : null}
+                        {anim && (model.sets || []).length ? (
+                            <Section title="Expressions">
+                                {model.sets.map(set => {
+                                    const now = facesAt(time)[set.name];
+                                    const here = ((anim.faces) || []).some(k => k.set === set.name && Math.abs(k.t - time) < 1e-3);
+                                    return (
+                                        <Row
+                                            key={set.name}
+                                            label={set.name}
+                                        >
+                                            <Select
+                                                value={String(now === undefined ? set.on : now)}
+                                                options={set.items.map((it, i) => [String(i), it.name])}
+                                                onChange={v => keyFace(set.name, Number(v))}
+                                            />
+                                            {here ? textTool('×', 'Remove this expression key', () => keyFace(set.name, null)) : null}
+                                        </Row>
+                                    );
+                                })}
                             </Section>
                         ) : null}
                         <Section title="Pose">

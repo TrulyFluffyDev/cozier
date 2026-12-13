@@ -32,4 +32,30 @@ const setCameraPreset = preset => {
 
 const leftTurns = () => getState().cameraPreset !== 2;
 
-export {PRESETS, leftTurns, setCameraPreset};
+/* How bones are drawn in Rig mode and the Animate tab: simple sticks, or detailed Blender-like shapes. */
+
+const BONE_KEY = 'cozier:3d-bones';
+const BONE_LOOKS = [
+    ['detailed', 'Bones: detailed shapes'],
+    ['simple', 'Bones: simple lines']
+];
+const readBoneLook = () => {
+    try {
+        return localStorage.getItem(BONE_KEY) === 'simple' ? 'simple' : 'detailed';
+    } catch (e) {
+        return 'detailed';
+    }
+};
+setState({boneLook: readBoneLook()});
+
+const setBoneLook = look => {
+    try {
+        localStorage.setItem(BONE_KEY, look);
+    } catch (e) {
+        // not kept, but it works until the page closes
+    }
+    setState({boneLook: look});
+};
+const boneLook = () => getState().boneLook;
+
+export {BONE_LOOKS, PRESETS, boneLook, leftTurns, setBoneLook, setCameraPreset};

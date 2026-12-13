@@ -10,7 +10,7 @@ import Nav, {VIEWS} from './nav';
 import {LIB} from './render';
 import {onTextureLoad} from './textures';
 import BoneShapes from './bone-shapes';
-import {applyPose, boxOfParts, buildPart, buildRig, disposeModel, finishRig} from './model';
+import {applyPose, boxOfParts, buildPart, buildRig, disposeModel, finishRig, showSets} from './model';
 import {helpersOf} from './modifiers';
 import {REST, ROOT, baseMove, jointOf, jointsOf, movesOf, nearest, rootJoint} from './rig';
 import {addLights} from './model-editor';
@@ -74,7 +74,9 @@ class PoseEditor {
             o.frustumCulled = false;
             this.scene.add(o);
         });
-        this.shapes = new BoneShapes();
+        this.shapes = new BoneShapes(() => {
+            this.dirty = true;
+        });
         this.scene.add(this.shapes);
         this.outline = new THREE.BoxHelper(undefined, 0xffa53a);
         this.outline.material.depthTest = false;
@@ -144,7 +146,8 @@ class PoseEditor {
     /** Show a model. Only builds it again when its parts changed. */
     setModel (model) {
         this.model = model;
-        if (this.built !== model.parts || this.builtBones !== model.bones) {
+        if (this.built !== model.parts || this.builtBones !== model.bones || this.builtSets !== model.sets) {
+            this.builtSets = model.sets;
             this.built = model.parts;
             this.builtBones = model.bones;
             disposeModel(this.parts);
@@ -163,6 +166,7 @@ class PoseEditor {
             });
             if (rig) this.parts.add(rig.root);
             finishRig(rig);
+            showSets(this.parts, this.model, this.faces);
             const box = boxOfParts(this.parts);
             this.grid.position.y = Number.isFinite(box.min.y) ? box.min.y - 0.2 : 0;
         }
@@ -180,6 +184,19 @@ class PoseEditor {
         });
         applyPose(this.objects, this.model, this.pose);
         return boxes;
+    }
+
+    /** Show expressions ({set name: item}) on top of the model's own. */
+    setFaces (choice) {
+        this.faces = choice;
+        if (!this.model) return;
+        this.parts.traverse(o => {
+            if (!o.userData.sub) return;
+            const part = this.model.parts.find(p => p.id === o.userData.of) || {};
+            o.visible = !((part.subs || {})[o.userData.sub] || {}).hidden;
+        });
+        showSets(this.parts, this.model, choice);
+        this.dirty = true;
     }
 
     setPose (pose) {

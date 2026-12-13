@@ -37,8 +37,9 @@ const layerPose = (model, layer, extra) => {
  * @param {number} extra seconds since the last project frame
  * @return {?object} {partId: {r, p, s}}
  */
-const poseOf = (target, extra = 0) => {
+const poseOf = (target, later = 0) => {
     const r = target.cozier3dRt;
+    const extra = r && r.stop > 0 ? 0 : later; // a hit stop holds the pose
     const model = modelOf(target);
     if (!r || !model || !(r.anim || r.over || r.bend || r.fade)) return null;
     let pose = (r.anim && layerPose(model, r.anim, extra)) || {};
@@ -66,6 +67,27 @@ const poseOf = (target, extra = 0) => {
         });
     }
     return pose;
+};
+
+/**
+ * The expressions the playing animations ask for now (their expression keys), over what blocks picked.
+ * @param {RenderedTarget} target the object
+ * @return {?object} {set name: item index}, or null for the model's own
+ */
+const facesOf = target => {
+    const r = target.cozier3dRt;
+    const model = modelOf(target);
+    if (!r || !model) return null;
+    let out = r.faces || null;
+    [r.anim, r.over].forEach(layer => {
+        const anim = layer && findAnim(model, layer.name);
+        if (!anim || !anim.faces || !anim.faces.length) return;
+        const t = timeIn(anim, layer.t);
+        anim.faces.forEach(k => {
+            if (k.t <= t + 1e-6) out = Object.assign({}, out, {[k.set]: k.item});
+        });
+    });
+    return out;
 };
 
 /* ---------- Playing ---------- */
@@ -179,6 +201,10 @@ const advance = (target, dt) => {
     const r = target.cozier3dRt;
     if (!r) return;
     if (r.auto) pickByMovement(target);
+    if (r.stop > 0) {
+        r.stop -= dt;
+        return;
+    }
     const model = modelOf(target);
     [r.anim, r.over].forEach(layer => {
         if (!layer) return;
@@ -228,4 +254,4 @@ const install = runtime => {
     });
 };
 
-export {install, isPlayingAnim, modelOf, partPlace, placeAt, play, playOnTop, poseOf, stop};
+export {facesOf, install, isPlayingAnim, modelOf, partPlace, placeAt, play, playOnTop, poseOf, stop};

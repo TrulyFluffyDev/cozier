@@ -1535,3 +1535,79 @@
 :global(html.cozier-engine [class*="gui_watermark_"]) {
     display: none;
 }
+
+/* Expression wheel */
+.wheel-back {
+    position: fixed;
+    inset: 0;
+    z-index: 650;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.18);
+}
+
+.wheel {
+    position: relative;
+    pointer-events: none;
+}
+
+.wheel-middle {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.125rem;
+    min-width: 6rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.25rem;
+    background: var(--ui-primary);
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    transform: translate(-50%, -50%);
+    box-shadow: 0 0 0 1px var(--ui-black-transparent);
+}
+
+.wheel-middle span {
+    opacity: 0.55;
+    font-size: 0.6875rem;
+}
+
+.wheel-item {
+    position: absolute;
+    max-width: 8rem;
+    padding: 0.3125rem 0.5rem;
+    border: 0;
+    border-radius: 0.25rem;
+    background: var(--ui-primary);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.75rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    pointer-events: auto;
+    transform: translate(-50%, -50%);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25), 0 0 0 1px var(--ui-black-transparent);
+}
+
+.wheel-item:hover {
+    background: var(--looks-secondary);
+    color: #fff;
+}
+
+.wheel-on {
+    box-shadow: 0 0 0 2px var(--looks-secondary);
+}
+
+.image-thumb {
+    width: 2.6rem;
+    height: 1.6rem;
+    border: 1px solid var(--ui-black-transparent, rgba(0, 0, 0, 0.15));
+    border-radius: 3px;
+    background: #2a2f3a center / contain no-repeat;
+    cursor: pointer;
+}

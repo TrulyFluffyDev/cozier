@@ -183,10 +183,10 @@ const onTextureLoad = fn => {
     return () => listeners.delete(fn);
 };
 
-const textureOf = tex => {
+const textureOf = (tex, ownUv = false) => {
     const pattern = PATTERNS[tex.kind];
     if (!pattern && !tex.src) return null;
-    const key = `${pattern ? tex.kind : tex.src}|${!!tex.pixel}`;
+    const key = `${pattern ? tex.kind : tex.src}|${!!tex.pixel}|${ownUv}`;
     if (!loaded.has(key)) {
         const map = pattern ? new THREE.CanvasTexture(patternCanvas(tex.kind)) :
             new THREE.TextureLoader().load(tex.src, () => listeners.forEach(fn => fn()));
@@ -194,6 +194,7 @@ const textureOf = tex => {
         map.wrapT = THREE.RepeatWrapping;
         map.colorSpace = THREE.SRGBColorSpace;
         map.anisotropy = 4;
+        if (ownUv) map.flipY = false; // laid out the way .glb files do
         if (tex.pixel) {
             map.magFilter = THREE.NearestFilter;
             map.minFilter = THREE.NearestMipmapLinearFilter;
@@ -279,16 +280,54 @@ const textureKey = tex => (tex ? [tex.kind, tex.src ? tex.src.length + tex.src.s
 /** A small picture of a pattern (for buttons). */
 const patternPreview = kind => patternCanvas(kind).toDataURL();
 
+/** Pictures the browser shows, and .tga which games use. */
+const PICTURE_FILES = /\.(png|jpe?g|jfif|pjpeg|pjp|gif|webp|avif|bmp|ico|cur|svg|apng|tga)$/i;
+const isPictureFile = file => /^image\//.test(file.type) || PICTURE_FILES.test(file.name || '');
+
+/** Anything that can be drawn on a canvas, from a picture file. */
+const decode = async file => {
+    if (/\.tga$/i.test(file.name || '')) {
+        const {TGALoader} = await import(/* webpackChunkName: "cozier-3d" */ 'three/examples/jsm/loaders/TGALoader.js');
+        const {data, width, height} = new TGALoader().parse(await file.arrayBuffer());
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset,
+            width * height * 4), width, height), 0, 0);
+        return canvas;
+    }
+    try {
+        return await createImageBitmap(file);
+    } catch (e) {
+        // SVG and a few others only load as an <img>
+        const url = URL.createObjectURL(file);
+        try {
+            const img = new Image();
+            img.src = url;
+            await img.decode();
+            if (!img.naturalWidth) {
+                img.width = 512;
+                img.height = 512;
+            }
+            return img;
+        } finally {
+            URL.revokeObjectURL(url);
+        }
+    }
+};
+
 /** Read a picture, small enough to keep in the project. */
 const readPicture = async (file, most = 512) => {
-    const image = await createImageBitmap(file);
+    const found = await decode(file);
+    const image = {width: found.naturalWidth || found.width, height: found.naturalHeight || found.height};
+    if (!image.width || !image.height) throw new Error('empty picture');
     const k = Math.min(1, most / Math.max(image.width, image.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(image.width * k));
     canvas.height = Math.max(1, Math.round(image.height * k));
     const ctx = canvas.getContext('2d');
     ctx.imageSmoothingEnabled = k < 1;
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(found, 0, 0, canvas.width, canvas.height);
     // Small pixel art stays exact
     const small = Math.max(canvas.width, canvas.height) <= 128;
     return {src: small ? canvas.toDataURL('image/png') : canvas.toDataURL('image/webp', 0.88),
@@ -296,4 +335,5 @@ const readPicture = async (file, most = 512) => {
         small};
 };
 
-export {PATTERNS, applyTexture, boxUv, makeTexture, onTextureLoad, patternPreview, readPicture, textureKey};
+export {PATTERNS, PICTURE_FILES, applyTexture, isPictureFile,
+    boxUv, makeTexture, onTextureLoad, patternPreview, readPicture, textureKey, textureOf};

@@ -26,11 +26,11 @@ const MATERIAL_NAMES = {soft: 'Soft', toon: 'Toon', shiny: 'Shiny', metal: 'Meta
 const PALETTE = ['#f3f1ea', '#b9bec9', '#6d7585', '#2b303b', '#f6cfa8', '#d99a6c', '#9a5f3f', '#5a3a2a',
     '#e5484d', '#f2793d', '#f7c945', '#9ccc4f', '#3f9d5a', '#3fb8b0', '#4a86d8', '#7b61d1'];
 
-const iconOf = p => ({mesh: 'library', poly: 'mesh'}[p.kind] || p.shape);
+const iconOf = p => ({mesh: 'library', poly: 'mesh', image: 'image'}[p.kind] || p.shape);
 
 /* ---------- Outliner ---------- */
 
-const Outliner = ({parts, picked, ghosts, onPick, onPatch, onEdit, onRenameGroup}) => {
+const Outliner = ({parts, picked, ghosts, subs, sub, onPick, onPatch, onEdit, onRenameGroup, onSub, onMenu}) => {
     const [naming, setNaming] = useState(null);
     const [closed, setClosed] = useState([]); // folded groups
     const nameInput = (name, rename) => (
@@ -61,6 +61,10 @@ const Outliner = ({parts, picked, ghosts, onPick, onPatch, onEdit, onRenameGroup
                 [styles.itemOff]: (p.hidden || (ghosts && ghosts.has(p.id))) && !picked.includes(p.id)})}
             title={ghosts && ghosts.has(p.id) ? 'Only used by a Boolean modifier' : null}
             onClick={e => onPick([p.id], adds(e))}
+            onContextMenu={e => {
+                e.preventDefault();
+                if (onMenu) onMenu(p.id, e);
+            }}
             onDoubleClick={() => setNaming(p.id)}
         >
             {onEdit ? (
@@ -92,6 +96,41 @@ const Outliner = ({parts, picked, ghosts, onPick, onPatch, onEdit, onRenameGroup
             ><Icon name={p.hidden ? 'eyeOff' : 'eye'} /></button>
         </div>
     );
+    // The meshes inside an imported model, as they came in the file
+    const subRows = p => ((subs && subs[p.id]) || []).map(key => {
+        const own = (p.subs && p.subs[key]) || {};
+        const act = what => e => {
+            e.stopPropagation();
+            onSub(p, key, what, e);
+        };
+        return (
+            <div
+                key={`${p.id}|${key}`}
+                className={classNames(styles.item, styles.itemInside, {
+                    [styles.itemSelected]: sub && sub.part === p.id && sub.key === key,
+                    [styles.itemOff]: own.hidden})}
+                title={key}
+                onClick={act('pick')}
+                onContextMenu={e => {
+                    e.preventDefault();
+                    act('menu')(e);
+                }}
+            >
+                <span className={styles.itemTool}><Icon name="mesh" /></span>
+                <span className={styles.itemName}>{key.replace(/_/g, ' ')}</span>
+                <button
+                    className={styles.itemTool}
+                    title="Delete this mesh"
+                    onClick={act('delete')}
+                ><Icon name="trash" /></button>
+                <button
+                    className={styles.itemTool}
+                    title={own.hidden ? 'Show' : 'Hide'}
+                    onClick={act('hide')}
+                ><Icon name={own.hidden ? 'eyeOff' : 'eye'} /></button>
+            </div>
+        );
+    });
     const groupRow = (name, members) => {
         const ids = members.map(p => p.id);
         const hidden = members.every(p => p.hidden);
@@ -130,12 +169,12 @@ const Outliner = ({parts, picked, ghosts, onPick, onPatch, onEdit, onRenameGroup
     const groups = new Set();
     parts.forEach(p => {
         if (!p.group) {
-            rows.push(partRow(p));
+            rows.push(partRow(p), ...subRows(p));
         } else if (!groups.has(p.group)) {
             groups.add(p.group);
             const members = parts.filter(x => x.group === p.group);
             rows.push(groupRow(p.group, members));
-            if (!closed.includes(p.group)) rows.push(...members.map(partRow));
+            if (!closed.includes(p.group)) members.forEach(m => rows.push(partRow(m), ...subRows(m)));
         }
     });
     return <div className={styles.outliner}>{rows}</div>;
@@ -144,10 +183,14 @@ const Outliner = ({parts, picked, ghosts, onPick, onPatch, onEdit, onRenameGroup
 Outliner.propTypes = {
     ghosts: PropTypes.instanceOf(Set),
     onEdit: PropTypes.func,
+    onMenu: PropTypes.func,
     onPatch: PropTypes.func,
+    onSub: PropTypes.func,
     onPick: PropTypes.func,
     onRenameGroup: PropTypes.func,
     parts: PropTypes.array, // eslint-disable-line react/forbid-prop-types
+    sub: PropTypes.shape({part: PropTypes.string, key: PropTypes.string}),
+    subs: PropTypes.object, // eslint-disable-line react/forbid-prop-types
     picked: PropTypes.arrayOf(PropTypes.string)
 };
 

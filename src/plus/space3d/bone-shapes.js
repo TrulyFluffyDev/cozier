@@ -1,8 +1,11 @@
 /**
- * Draws bones the way Blender does (thick near the start, pointed at the end), on top of the model, and finds the one
- * under the mouse. Used by the Rig mode and the Animate tab.
+ * Draws bones on top of the model, and finds the one under the mouse. Used by the Rig mode and the Animate tab. Two
+ * looks (Settings menu): detailed, the way Blender does it (thick near the start, pointed at the end, round joints),
+ * or simple lines.
  */
 import * as THREE from 'three';
+import {subscribe} from '../store';
+import {boneLook} from './camera-preset';
 
 const NORMAL = new THREE.Color('#a9b8cf');
 const REACHES = new THREE.Color('#6fd08c');
@@ -11,9 +14,19 @@ const PICKED = new THREE.Color('#ffa53a');
 const ENDS = 9; // pixels
 const BODY = 8;
 
+const ROUND = 12; // segments of a joint's circle
+
 class BoneShapes extends THREE.Group {
-    constructor () {
+    /** @param {Function} [onChange] called when they're drawn again by themselves (the look changed) */
+    constructor (onChange) {
         super();
+        this.look = boneLook();
+        this.stop = subscribe(state => {
+            if (state.boneLook === this.look) return;
+            this.look = state.boneLook;
+            if (this.last) this.draw(...this.last);
+            if (onChange) onChange();
+        });
         const look = {depthTest: false, transparent: true, toneMapped: false, vertexColors: true};
         this.body = new THREE.Mesh(new THREE.BufferGeometry(),
             new THREE.MeshBasicMaterial(Object.assign({opacity: 0.28, depthWrite: false}, look)));
@@ -37,6 +50,10 @@ class BoneShapes extends THREE.Group {
      */
     draw (list, picked, end) {
         this.list = list;
+        this.last = [list, picked, end];
+        const simple = this.look === 'simple';
+        this.body.visible = !simple;
+        this.dots.material.size = simple ? 5 : 6;
         const faces = [];
         const faceColors = [];
         const lines = [];
@@ -59,8 +76,28 @@ class BoneShapes extends THREE.Group {
             if (x.lengthSq() < 1e-6) x.set(1, 0, 0);
             x.normalize().multiplyScalar(Math.min(size * 0.1, 6));
             y.crossVectors(way, x).setLength(x.length());
+            const paint = (n, into) => {
+                for (let k = 0; k < n; k++) into.push(color.r, color.g, color.b);
+            };
+            if (simple) {
+                lines.push(...a.toArray(), ...b.toArray());
+                paint(2, lineColors);
+            } else {
+                // Round joints: three circles at each end
+                const along = way.clone().setLength(x.length());
+                [[a, 1], [b, 0.6]].forEach(([at, k]) => [[x, y], [x, along], [y, along]].forEach(([u, w]) => {
+                    for (let i = 0; i < ROUND; i++) {
+                        const t0 = i / ROUND * Math.PI * 2;
+                        const t1 = (i + 1) / ROUND * Math.PI * 2;
+                        const p = t => at.clone().addScaledVector(u, Math.cos(t) * k)
+                            .addScaledVector(w, Math.sin(t) * k);
+                        lines.push(...p(t0).toArray(), ...p(t1).toArray());
+                        paint(2, lineColors);
+                    }
+                }));
+            }
             const middle = a.clone().addScaledVector(way, 0.15);
-            const ring = [x, y, x.clone().negate(), y.clone().negate()].map(v => middle.clone().add(v));
+            const ring = simple ? [] : [x, y, x.clone().negate(), y.clone().negate()].map(v => middle.clone().add(v));
             ring.forEach((p, i) => {
                 const q = ring[(i + 1) % 4];
                 faces.push(...a.toArray(), ...q.toArray(), ...p.toArray(), ...b.toArray(), ...p.toArray(), ...q.toArray());
@@ -122,6 +159,7 @@ class BoneShapes extends THREE.Group {
     }
 
     dispose () {
+        this.stop();
         this.children.forEach(o => {
             o.geometry.dispose();
             o.material.dispose();

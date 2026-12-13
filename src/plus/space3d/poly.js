@@ -10,7 +10,15 @@ import {add, cross, dot, faceNormal, length, normalize, scale, sub, triangulate}
 
 const round = v => Math.round(v * 1000) / 1000;
 const point = (mesh, i) => [mesh.v[i * 3], mesh.v[(i * 3) + 1], mesh.v[(i * 3) + 2]];
+// What a face looks like when it differs from its part: a color, or {c: color, t: texture, m: material}.
+// Every tool passes it along as it is.
 const colorOf = (mesh, k) => (mesh.c && mesh.c[k]) || null;
+const lookOf = value => {
+    if (!value) return {};
+    return typeof value === 'string' ? {c: value} : value;
+};
+/** Just the color of a face (null: the part's). */
+const faceColor = (mesh, k) => lookOf(colorOf(mesh, k)).c || null;
 /** Add a face, with a color if it has one. */
 const addFace = (mesh, f, color) => {
     if (color) {
@@ -654,13 +662,31 @@ const moveWeighted = (mesh, weights, fn, stuck = []) => {
     return next;
 };
 
-/** Color some faces (null: back to the part's color). */
-const paint = (mesh, faces, color) => {
-    const c = mesh.f.map((f, k) => (faces.has(k) ? color : colorOf(mesh, k)));
+/**
+ * Change how some faces look: `{c}` color, `{t}` texture, `{m}` material (null: back to the part's).
+ * @param {object} mesh the mesh
+ * @param {Set<number>} faces which faces
+ * @param {object} patch what changes
+ * @return {object} the new mesh
+ */
+const dress = (mesh, faces, patch) => {
+    const c = mesh.f.map((f, k) => {
+        if (!faces.has(k)) return colorOf(mesh, k);
+        const look = Object.assign({}, lookOf(colorOf(mesh, k)), patch);
+        Object.keys(look).forEach(key => {
+            if (look[key] === null || look[key] === undefined) delete look[key];
+        });
+        const keys = Object.keys(look);
+        if (!keys.length) return null;
+        return keys.length === 1 && look.c ? look.c : look;
+    });
     const next = {v: mesh.v, f: mesh.f};
     if (c.some(Boolean)) next.c = c;
     return next;
 };
+
+/** Color some faces (null: back to the part's color). */
+const paint = (mesh, faces, color) => dress(mesh, faces, {c: color});
 
 /** Build a mesh from loose triangles (imported models): shared corners become one point. */
 /** A mesh from triangle corners; `colors` (one per triangle, or none) paints the faces. */
@@ -702,6 +728,9 @@ export {
     bridge,
     centerOf,
     colorOf,
+    dress,
+    faceColor,
+    lookOf,
     convertSelection,
     count,
     edgeFaces,

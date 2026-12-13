@@ -29,6 +29,13 @@ const findPart = (target, name) => {
     return findJoint(model, cast.str(name));
 };
 
+/** An expression set of an object's model, by name (any case). */
+const findSet = (target, name) => {
+    const model = modelOf(target);
+    const want = cast.str(name).toLowerCase();
+    return model && (model.sets || []).find(s => s.name.toLowerCase() === want);
+};
+
 const createAnimationBlocks = () => class Cozier3DAnimation {
     constructor (runtime) {
         this.runtime = runtime;
@@ -53,6 +60,7 @@ const createAnimationBlocks = () => class Cozier3DAnimation {
                     text: 'play [ANIM] once and wait',
                     arguments: {ANIM: text('attack', 'anims')}},
                 {opcode: 'stopAll', blockType: 'command', text: 'stop animations'},
+                {opcode: 'hitStop', blockType: 'command', text: 'hit stop for [S] seconds', arguments: {S: number(0.08)}},
                 {opcode: 'setSpeed', blockType: 'command', text: 'set animation speed to [V] %', arguments: {V: number(100)}},
                 {opcode: 'auto',
                     blockType: 'command',
@@ -76,6 +84,12 @@ const createAnimationBlocks = () => class Cozier3DAnimation {
                         Z: number(0)}},
                 {opcode: 'letGo', blockType: 'command', text: 'let go'},
                 '---',
+                {opcode: 'setExpression',
+                    blockType: 'command',
+                    text: 'set expression [SET] to [TO]',
+                    arguments: {SET: text('Eye', 'sets'), TO: text('Default')}},
+                {opcode: 'expression', blockType: 'reporter', text: 'expression [SET]', arguments: {SET: text('Eye', 'sets')}},
+                '---',
                 {opcode: 'isPlaying', blockType: 'Boolean', text: 'playing [ANIM]?', arguments: {ANIM: text('walk', 'anims')}},
                 {opcode: 'current', blockType: 'reporter', text: 'current animation'},
                 {opcode: 'whenDone',
@@ -88,6 +102,7 @@ const createAnimationBlocks = () => class Cozier3DAnimation {
                 anims: {acceptReporters: true, items: 'animsMenu'},
                 hatAnims: {acceptReporters: false, items: 'animsMenu'},
                 parts: {acceptReporters: true, items: 'partsMenu'},
+                sets: {acceptReporters: true, items: 'setsMenu'},
                 objects: {acceptReporters: true, items: 'objectsMenu'}
             }
         };
@@ -166,6 +181,35 @@ const createAnimationBlocks = () => class Cozier3DAnimation {
 
     letGo (args, util) {
         if (util.target.cozier3d) Object.assign(rt(util.target), {hold: null, onCam: null});
+    }
+
+    hitStop (args, util) {
+        if (util.target.cozier3d) rt(util.target).stop = clamp(cast.num(args.S), 0, 2);
+    }
+
+    setsMenu (id) {
+        const model = modelOf(openTarget(id));
+        return orNone(((model && model.sets) || []).map(s => s.name));
+    }
+
+    setExpression (args, util) {
+        const set = findSet(util.target, args.SET);
+        if (!set) return;
+        const want = cast.str(args.TO).toLowerCase();
+        let i = set.items.findIndex(it => it.name.toLowerCase() === want);
+        if (i < 0) i = set.items.findIndex(it => it.name.toLowerCase().includes(want) || (it.sub || '').toLowerCase() === want);
+        if (i < 0 && /^\d+$/.test(want)) i = Math.min(set.items.length, Math.max(1, Number(want))) - 1;
+        if (i < 0) return;
+        const r = rt(util.target);
+        r.faces = Object.assign({}, r.faces, {[set.name]: i});
+    }
+
+    expression (args, util) {
+        const set = findSet(util.target, args.SET);
+        if (!set) return '';
+        const r = util.target.cozier3dRt;
+        const i = r && r.faces && r.faces[set.name] !== undefined ? r.faces[set.name] : set.on;
+        return set.items[i] ? set.items[i].name : '';
     }
 
     isPlaying (args, util) {

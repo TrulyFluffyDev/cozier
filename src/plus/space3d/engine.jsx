@@ -12,7 +12,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {connect} from 'react-redux';
 
 import Icon from './icons.jsx';
-import Menu from './menu.jsx';
+import Menu, {MenuList} from './menu.jsx';
 import {NumberField, Row, Slider, Toggle, Select, Section} from './fields.jsx';
 import EditorView from './editor-view';
 import {start as startRenderer} from './render';
@@ -1239,6 +1239,26 @@ const TOOLS = [
     {id: 'scale', icon: 'scale', key: 'S', label: 'Scale'}
 ];
 
+/** What a right click in the Scene offers, for the object under the mouse (or the world). */
+const sceneMenu = (vm, viewRef) => {
+    const t = vm.editingTarget;
+    const thing = t && !t.isStage && t.cozier3d;
+    const views = ['perspective', 'top', 'front', 'right'].map(k => ({
+        label: `${k[0].toUpperCase()}${k.slice(1)}`,
+        onClick: () => viewRef.current.viewFrom(k)
+    }));
+    if (!thing) return [{title: 'View'}].concat(views);
+    return [
+        {title: t.sprite.name},
+        {label: 'Focus', key: 'F', onClick: () => viewRef.current.focusSelected()},
+        {label: 'Duplicate', key: 'Ctrl+D', onClick: () => vm.duplicateSprite(t.id)},
+        {label: 'Export .sprite3', onClick: () => exportObject(vm, t)},
+        '-',
+        {label: 'Delete', key: 'Del', onClick: () => vm.deleteSprite(t.id)},
+        {title: 'View'}
+    ].concat(views);
+};
+
 const SceneView = ({vm, visible, viewRef}) => {
     const hostRef = useRef(null);
     const [tool, setTool] = useState('move');
@@ -1246,6 +1266,8 @@ const SceneView = ({vm, visible, viewRef}) => {
     const [local, setLocal] = useState(false);
     const [grid, setGrid] = useState(true);
     const [over, setOver] = useState(false);
+    const [menu, setMenu] = useState(null); // right click: {x, y}
+    const rightRef = useRef(null);
 
     useEffect(() => {
         const view = new EditorView(hostRef.current, vm);
@@ -1325,7 +1347,26 @@ const SceneView = ({vm, visible, viewRef}) => {
             <div
                 className={styles.canvasHost}
                 ref={hostRef}
+                onPointerDown={e => {
+                    if (e.button === 2) rightRef.current = {x: e.clientX, y: e.clientY};
+                }}
+                onContextMenu={e => {
+                    e.preventDefault();
+                    const d = rightRef.current;
+                    rightRef.current = null;
+                    // A right drag moves the camera
+                    if (!viewRef.current || (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4)) return;
+                    viewRef.current.selectAt(e.clientX, e.clientY);
+                    setMenu({x: e.clientX, y: e.clientY});
+                }}
             />
+            {menu ? (
+                <MenuList
+                    at={menu}
+                    items={sceneMenu(vm, viewRef)}
+                    onClose={() => setMenu(null)}
+                />
+            ) : null}
             <div className={styles.toolbar}>
                 {TOOLS.map(t => (
                     <button

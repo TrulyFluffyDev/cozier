@@ -10,10 +10,10 @@ import {
 } from './state';
 import {frameTime} from './physics';
 import HitLines from './hit-lines';
-import {applyPose, boxOfParts, buildModel, disposeModel, hasModel} from './model';
+import {applyPose, boxOfParts, buildModel, disposeModel, hasModel, showSets} from './model';
 import {applyTexture, textureKey} from './textures';
 import {buildFlat, faceCamera, flatKey, isFlat} from './flat';
-import {placeAt, poseOf as animPoseOf} from './animator';
+import {facesOf, placeAt, poseOf as animPoseOf} from './animator';
 import {rotation} from './math';
 import {applyEffects, clearEffects, effectsKey} from './effects';
 import {EYES} from './hits';
@@ -129,6 +129,8 @@ const buildLook = (t, o) => {
         });
         group.traverse(c => {
             c.userData.target = t;
+            // Pictures that are only there to model from
+            if (c.userData.reference) c.visible = false;
         });
         return group;
     }
@@ -301,6 +303,7 @@ class World {
                 entry.look = look;
                 entry.sig = '';
                 entry.fx = '';
+                entry.faces = '';
             }
             const m = entry.mesh;
             // Animations change the parts every frame, without building anything again
@@ -310,6 +313,14 @@ class World {
                 const extra = r && isPlaying() ? Math.min(frameTime(), (performance.now() - r.animAt) / 1000) : 0;
                 applyPose(m.userData.parts || [], o.model, moving ? animPoseOf(t, extra || 0) : null);
                 entry.posed = !!moving;
+                changed = true;
+            }
+            // Expressions picked by blocks
+            const choice = r ? facesOf(t) : null;
+            const faces = choice ? JSON.stringify(choice) : '';
+            if ((entry.faces || '') !== faces) {
+                showSets(m, o.model, choice);
+                entry.faces = faces;
                 changed = true;
             }
             const effects = effectsKey(t);

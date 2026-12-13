@@ -13,9 +13,9 @@ import {OBJExporter} from 'three/examples/jsm/exporters/OBJExporter.js';
 import {STLExporter} from 'three/examples/jsm/exporters/STLExporter.js';
 import {clone as cloneRigged} from 'three/examples/jsm/utils/SkeletonUtils.js';
 
-import {fromTriangles, primitive, toTriangles} from './poly';
+import {fromTriangles, lookOf, primitive, toTriangles} from './poly';
 import {helpersOf, meshWith} from './modifiers';
-import {applyTexture} from './textures';
+import {PATTERNS, applyTexture, boxUv, textureKey, textureOf} from './textures';
 import {movesOf, rootMove, sample, uniqueName} from './rig';
 import {twinOf} from './bones';
 import {PER_POINT, autoWeights, weightsOf} from './skin';
@@ -89,8 +89,9 @@ const parseGltf = (buffer, manager) => new Promise((resolve, reject) => {
  */
 const meshOf = (part, onLoaded) => {
     let entry = meshCache.get(part.id);
+    if (entry && entry.data && entry.data !== part.data) entry = null; // changed since: read it again
     if (!entry) {
-        entry = {scene: null};
+        entry = {scene: null, data: part.data};
         entry.promise = parseGltf(fromBase64(part.data))
             .then(({scene}) => {
                 scene.traverse(o => {
@@ -114,6 +115,98 @@ const meshOf = (part, onLoaded) => {
     return entry.scene;
 };
 
+/** The loaded scene of a mesh part, once it's there. */
+const loadMesh = part => {
+    meshOf(part);
+    const entry = meshCache.get(part.id);
+    return entry.promise.then(() => {
+        if (entry.error) throw entry.error;
+        return entry.scene;
+    });
+};
+
+/** Whether an imported mesh part bends with bones of its own (known once it's loaded). */
+const isRigged = part => !!(meshCache.get(part.id) || {}).rigged;
+
+/**
+ * The meshes inside an imported model, each with a name that tells it apart (the same in every copy of it).
+ * @param {THREE.Object3D} scene the loaded (or copied) model
+ * @return {Array<{key: string, mesh: THREE.Mesh}>} its meshes
+ */
+const subsOf = scene => {
+    const out = [];
+    const seen = new Map();
+    scene.traverse(o => {
+        if (!o.isMesh || !o.geometry.attributes.position) return;
+        const base = o.name || 'Mesh';
+        const n = (seen.get(base) || 0) + 1;
+        seen.set(base, n);
+        out.push({key: n > 1 ? `${base}#${n}` : base, mesh: o});
+    });
+    return out;
+};
+
+/** The names of the meshes in an imported mesh part, or null while it loads. */
+const subKeysOf = part => {
+    const scene = part.kind === 'mesh' && meshOf(part);
+    return scene ? subsOf(scene).map(s => s.key) : null;
+};
+
+/** A picture or pattern on one mesh of an imported model. Pictures use the model's own layout when it has one. */
+const dressSub = (mesh, tex) => {
+    const own = tex.kind === 'picture' && mesh.geometry.attributes.uv;
+    const map = textureOf(tex, !!own);
+    if (!map) return;
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(m => m.clone()) : mesh.material.clone();
+    if (!own) {
+        mesh.geometry.computeBoundingBox();
+        const size = mesh.geometry.boundingBox.getSize(new THREE.Vector3());
+        const geometry = mesh.geometry;
+        applyTexture(mesh, tex, size.toArray().map(v => Math.max(0.01, v / 100)));
+        if (geometry !== mesh.geometry) mesh.geometry.userData = {own: true};
+        return;
+    }
+    [].concat(mesh.material).forEach(m => {
+        m.map = map;
+        if (m.color && !tex.tint) m.color.set('#ffffff');
+        m.needsUpdate = true;
+    });
+};
+
+/** What each mesh of an imported model is called, whether it's hidden, and its own texture. */
+const markSubs = (inner, part) => subsOf(inner).forEach(({key, mesh}) => {
+    mesh.userData.sub = key;
+    mesh.userData.of = part.id;
+    const own = (part.subs && part.subs[key]) || {};
+    if (own.hidden) mesh.visible = false;
+    const tex = own.tex || part.tex;
+    if (tex) dressSub(mesh, tex);
+});
+
+/**
+ * Show one choice of each expression set and hide the others. A set (`model.sets`) is
+ * `{name, items: [{part, sub?, name}], on}`: whole parts, or meshes inside an imported one.
+ * @param {THREE.Object3D} root built parts
+ * @param {object} model the model
+ * @param {?object} choice {set name: item index} picked by blocks, over what the model says
+ */
+const showSets = (root, model, choice) => {
+    const sets = model && model.sets;
+    if (!sets || !sets.length) return;
+    const shown = new Map();
+    sets.forEach(set => {
+        const pick = choice && choice[set.name] !== undefined ? choice[set.name] : set.on;
+        set.items.forEach((item, i) => {
+            const key = item.sub ? `${item.part}|${item.sub}` : item.part;
+            if (i === pick || !shown.has(key)) shown.set(key, i === pick);
+        });
+    });
+    root.traverse(o => {
+        const key = o.userData.sub ? `${o.userData.of}|${o.userData.sub}` : o.userData.partId;
+        if (key !== undefined && shown.has(key)) o.visible = shown.get(key);
+    });
+};
+
 /**
  * Drawable geometry of a polygon mesh. `userData.face` tells which face each triangle belongs to.
  * With `color` (the part's own), faces that have their own color show it.
@@ -129,7 +222,7 @@ const meshGeometry = (mesh, smooth, color) => {
         const tints = new Map();
         const list = [];
         t.face.forEach(k => {
-            const name = mesh.c[k] || color;
+            const name = lookOf(mesh.c[k]).c || color;
             if (!tints.has(name)) tints.set(name, new THREE.Color(name));
             const c = tints.get(name);
             list.push(c.r, c.g, c.b, c.r, c.g, c.b, c.r, c.g, c.b);
@@ -185,6 +278,121 @@ const partMaterial = (part, lib, painted) => {
     material.polygonOffsetFactor = 1;
     material.polygonOffsetUnits = 1;
     return material;
+};
+
+/* ---------- Pictures standing in the space ---------- */
+
+/**
+ * A picture part: one flat side, 100 across before it's scaled (like a cube), seen from both sides. A picture that's
+ * only there to model from (`inGame` off) doesn't show in the game.
+ * @param {object} part `{src, opacity, flipX, flipY, lit, inGame}`
+ * @return {THREE.Mesh} the picture
+ */
+const imageMesh = part => {
+    const geometry = new THREE.PlaneGeometry(100, 100);
+    const uv = geometry.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, part.flipX ? 1 - uv.getX(i) : uv.getX(i), part.flipY ? 1 - uv.getY(i) : uv.getY(i));
+    }
+    const opacity = (part.opacity === undefined ? 100 : part.opacity) / 100;
+    const look = {map: textureOf({kind: 'picture', src: part.src, pixel: !!part.pixel}),
+        transparent: true,
+        opacity,
+        alphaTest: 0.02,
+        depthWrite: opacity >= 1,
+        side: THREE.DoubleSide};
+    const material = part.lit ? new THREE.MeshStandardMaterial(Object.assign({roughness: 0.9}, look)) :
+        new THREE.MeshBasicMaterial(Object.assign({toneMapped: false}, look));
+    const obj = new THREE.Mesh(geometry, material);
+    obj.castShadow = !!part.lit && opacity >= 1;
+    obj.receiveShadow = !!part.lit;
+    obj.userData.reference = part.inGame === false;
+    return obj;
+};
+
+/** A new picture part, as wide as the picture is. */
+const makeImagePart = (src, ratio, patch) => makePart('box', Object.assign({kind: 'image',
+    name: 'Image',
+    src,
+    ratio,
+    opacity: 100,
+    inGame: true,
+    sx: Math.round(ratio >= 1 ? 200 : 200 * ratio),
+    sy: Math.round(ratio >= 1 ? 200 / ratio : 200),
+    sz: 100}, patch));
+
+/* ---------- Faces with a texture or material of their own ---------- */
+
+const lookKey = look => `${look.m || ''}|${look.t ? textureKey(look.t) : ''}`;
+
+/**
+ * Give the faces that have a texture or material of their own a material of their own (geometry groups). The
+ * materials are made once per look and kept on the mesh, so a changed geometry can be grouped again.
+ * @param {THREE.Mesh} obj the part's mesh
+ * @param {object} part the part
+ * @param {object} mesh its mesh ({v, f, c})
+ * @param {?object} lib shape and material makers (null: keep the materials it has)
+ * @return {boolean} whether it has faces like that
+ */
+const dressFaces = (obj, part, mesh, lib) => {
+    const g = obj.geometry;
+    const faces = g.userData.face;
+    if (!faces || !mesh.c) return false;
+    const looks = faces.map(k => lookOf(mesh.c[k]));
+    if (!looks.some(l => l.t || l.m)) return false;
+    const size = [part.sx / 100, part.sy / 100, part.sz / 100];
+    const position = g.attributes.position.array;
+    const uv = part.tex ? new Float32Array(boxUv(position, part.tex, size)) : new Float32Array(faces.length * 6);
+    // A picture on a face fills that face
+    const own = new Map();
+    faces.forEach((k, i) => looks[i].t && own.set(k, (own.get(k) || []).concat(i)));
+    own.forEach(tris => {
+        const corners = [].concat(...tris.map(i => Array.from(position.subarray(i * 9, (i * 9) + 9))));
+        const mine = boxUv(corners, looks[tris[0]].t, size);
+        tris.forEach((i, n) => uv.set(mine.slice(n * 6, (n * 6) + 6), i * 6));
+    });
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    // Pictures show their own colors, unless the face has a color too
+    const colors = g.attributes.color;
+    if (colors) {
+        looks.forEach((l, i) => {
+            if (l.t && !PATTERNS[l.t.kind] && !l.t.tint && !l.c) {
+                for (let n = 0; n < 3; n++) colors.setXYZ((i * 3) + n, 1, 1, 1);
+            }
+        });
+    }
+    if (lib) {
+        const kept = new Map();
+        const list = [];
+        const base = obj.material;
+        const materialOf = look => {
+            const key = lookKey(look);
+            if (kept.has(key)) return;
+            let m = base;
+            if (list.length) m = partMaterial(Object.assign({}, part, look.m ? {material: look.m} : null), lib, !!colors);
+            const tex = look.t || part.tex;
+            const map = tex && textureOf(tex);
+            if (map) m.map = map;
+            kept.set(key, list.length);
+            list.push(m);
+        };
+        materialOf({});
+        looks.forEach(materialOf);
+        obj.material = list;
+        obj.userData.looks = kept;
+    }
+    const index = obj.userData.looks || new Map();
+    g.clearGroups();
+    let start = 0;
+    let now = index.get(lookKey(looks[0])) || 0;
+    for (let i = 1; i <= looks.length; i++) {
+        const at = i < looks.length ? (index.get(lookKey(looks[i])) || 0) : -1;
+        if (at === now) continue;
+        g.addGroup(start * 3, (i - start) * 3, now);
+        start = i;
+        now = at;
+    }
+    return true;
 };
 
 /* ---------- Bones ---------- */
@@ -244,13 +452,24 @@ const buildRig = model => {
 const findBones = (inner, obj, part, model, rig) => {
     obj.updateMatrixWorld(true);
     const mine = new Set(model.bones.filter(b => b.of === part.id).map(b => b.id));
+    const byNode = new Map();
+    model.bones.forEach(bone => {
+        const node = mine.has(bone.id) && inner.getObjectByName(bone.node);
+        if (node) byNode.set(node, bone.id);
+    });
+    // Moves are worked out from the bone the node really hangs from in the file (a bone can be given another
+    // parent to follow, like a weapon put in a hand)
+    const baseOf = node => {
+        for (let p = node.parent; p; p = p.parent) if (byNode.has(p)) return byNode.get(p);
+        return '';
+    };
     model.bones.forEach(bone => {
         const node = mine.has(bone.id) && inner.getObjectByName(bone.node);
         if (!node) return;
         node.updateMatrix();
         const joint = {id: bone.id,
             node,
-            base: mine.has(bone.joint.parent) ? bone.joint.parent : '',
+            base: baseOf(node),
             over: node.parent.matrixWorld.clone(),
             rest: node.matrix.clone()};
         rig.joints.push(joint);
@@ -330,6 +549,7 @@ const buildPart = (part, lib, onLoaded, model, rig) => {
             inner.scale.setScalar(fit);
             inner.position.set(-off[0] * fit, -off[1] * fit, -off[2] * fit);
             obj.add(inner);
+            markSubs(inner, part);
             placePart(obj, part);
             if (rig && rigged) findBones(inner, obj, part, model, rig);
             else if (bends) bendMesh(inner, obj, part, model, rig);
@@ -347,12 +567,15 @@ const buildPart = (part, lib, onLoaded, model, rig) => {
         }
         obj.castShadow = part.material !== 'glass' && part.material !== 'glow';
         obj.receiveShadow = true;
+        obj.userData.dressed = dressFaces(obj, part, mesh, lib);
+    } else if (part.kind === 'image') {
+        obj = imageMesh(part);
     } else {
         obj = new THREE.Mesh(lib.geometry(part.shape), lib.makeMaterial(part.material, part.color, 100));
         obj.castShadow = part.material !== 'glass' && part.material !== 'glow';
         obj.receiveShadow = true;
     }
-    if (obj.isMesh && part.tex) applyTexture(obj, part.tex, [part.sx / 100, part.sy / 100, part.sz / 100]);
+    if (obj.isMesh && part.tex && !obj.userData.dressed) applyTexture(obj, part.tex, [part.sx / 100, part.sy / 100, part.sz / 100]);
     obj.userData.partId = part.id;
     placePart(obj, part);
     if (rig) {
@@ -383,6 +606,7 @@ const buildModel = (model, lib, onLoaded) => {
     });
     if (rig) inner.add(rig.root);
     finishRig(rig);
+    showSets(inner, model);
     const c = model.center || [0, 0, 0];
     inner.position.set(-c[0], -c[1], -c[2]);
     outer.add(inner);
@@ -586,6 +810,7 @@ const faceColors = scene => {
  */
 const toPoly = part => {
     if (part.kind === 'poly') return part;
+    if (part.kind === 'image') throw new Error('A picture can\'t be edited point by point: move, turn and scale it instead.');
     const common = {id: part.id,
         kind: 'poly',
         name: part.name,
@@ -695,19 +920,190 @@ const exportModel = (object, format, model) => {
     return exportGlb(object, clips);
 };
 
+/* ---------- Taking imported models apart ---------- */
+
 /**
- * Take an imported model apart: one part for each mesh in it, each where it was. Null when it has only one, or when
- * bones hold it together.
- * @param {object} part an imported mesh part (loaded)
+ * The loose parts of a mesh: groups of triangles that touch each other and nothing else. Points closer than `near`
+ * count as one, so files that keep every triangle apart (like .stl) still hold together. Close to O(points +
+ * triangles): one pass to join points, one to join triangles.
+ * @param {THREE.BufferGeometry} g the geometry
+ * @param {number} near how close points must be to be the same one (0: only shared points join)
+ * @return {number[][]} triangle numbers of each loose part, biggest first
+ */
+const islandsOf = (g, near) => {
+    const pos = g.attributes.position;
+    const index = g.index ? g.index.array : null;
+    const tris = Math.floor((index ? index.length : pos.count) / 3);
+    const up = new Int32Array(pos.count);
+    for (let i = 0; i < up.length; i++) up[i] = i;
+    const top = i => {
+        let r = i;
+        while (up[r] !== r) {
+            up[r] = up[up[r]];
+            r = up[r];
+        }
+        return r;
+    };
+    const join = (a, b) => {
+        const ra = top(a);
+        const rb = top(b);
+        if (ra !== rb) up[rb] = ra;
+    };
+    if (near > 0) {
+        const cells = new Map();
+        for (let i = 0; i < pos.count; i++) {
+            const key = `${Math.round(pos.getX(i) / near)},${Math.round(pos.getY(i) / near)},${Math.round(pos.getZ(i) / near)}`;
+            const was = cells.get(key);
+            if (was === undefined) cells.set(key, i);
+            else join(was, i);
+        }
+    }
+    const corner = (t, k) => (index ? index[(t * 3) + k] : (t * 3) + k);
+    for (let t = 0; t < tris; t++) {
+        join(corner(t, 0), corner(t, 1));
+        join(corner(t, 0), corner(t, 2));
+    }
+    const groups = new Map();
+    for (let t = 0; t < tris; t++) {
+        const r = top(corner(t, 0));
+        if (!groups.has(r)) groups.set(r, []);
+        groups.get(r).push(t);
+    }
+    // Specks with no area (degenerate triangles) aren't parts of their own: they stay with the biggest one
+    const a = new THREE.Vector3();
+    const b = new THREE.Vector3();
+    const c = new THREE.Vector3();
+    const areaOf = list => list.reduce((sum, t) => {
+        a.fromBufferAttribute(pos, corner(t, 0));
+        b.fromBufferAttribute(pos, corner(t, 1));
+        c.fromBufferAttribute(pos, corner(t, 2));
+        return sum + b.sub(a).cross(c.sub(a))
+            .length();
+    }, 0);
+    const list = Array.from(groups.values()).sort((x, y) => y.length - x.length);
+    const solid = list.filter((l, i) => i === 0 || areaOf(l) > 1e-12);
+    if (solid.length < list.length) list.filter(l => !solid.includes(l)).forEach(l => solid[0].push(...l));
+    return solid;
+};
+
+/** A geometry with only some triangles of another: every attribute and material slot kept, points numbered anew. */
+const pickTriangles = (g, tris) => {
+    const index = g.index ? g.index.array : null;
+    const corner = (t, k) => (index ? index[(t * 3) + k] : (t * 3) + k);
+    const slotOf = t => {
+        const at = t * 3;
+        const group = g.groups.find(x => at >= x.start && at < x.start + x.count);
+        return group ? group.materialIndex : 0;
+    };
+    const order = g.groups.length ? tris.slice().sort((x, y) => slotOf(x) - slotOf(y)) : tris;
+    const renumber = new Map();
+    const used = [];
+    const faces = [];
+    order.forEach(t => {
+        for (let k = 0; k < 3; k++) {
+            const v = corner(t, k);
+            if (!renumber.has(v)) {
+                renumber.set(v, used.length);
+                used.push(v);
+            }
+            faces.push(renumber.get(v));
+        }
+    });
+    const out = new THREE.BufferGeometry();
+    Object.keys(g.attributes).forEach(name => {
+        const attr = g.attributes[name];
+        const size = attr.itemSize;
+        const list = new attr.array.constructor(used.length * size);
+        used.forEach((v, i) => {
+            for (let k = 0; k < size; k++) list[(i * size) + k] = attr.getComponent(v, k);
+        });
+        out.setAttribute(name, new THREE.BufferAttribute(list, size, attr.normalized));
+    });
+    out.setIndex(faces);
+    if (g.groups.length) {
+        let start = 0;
+        order.forEach((t, i) => {
+            const slot = slotOf(t);
+            if (i === order.length - 1 || slotOf(order[i + 1]) !== slot) {
+                out.addGroup(start * 3, ((i + 1) - start) * 3, slot);
+                start = i + 1;
+            }
+        });
+    }
+    return out;
+};
+
+/** The loose parts of one mesh, as meshes of their own in the same place (null when it's all one piece). */
+const looseMeshes = mesh => {
+    const g = mesh.geometry;
+    g.computeBoundingBox();
+    const near = g.boundingBox.getSize(new THREE.Vector3()).length() * 1e-5;
+    const islands = islandsOf(g, near);
+    if (islands.length < 2) return null;
+    return islands.map((tris, i) => {
+        const geometry = pickTriangles(g, tris);
+        const piece = mesh.isSkinnedMesh ? new THREE.SkinnedMesh(geometry, mesh.material) : new THREE.Mesh(geometry, mesh.material);
+        piece.name = `${mesh.name || 'Mesh'} ${i + 1}`;
+        piece.position.copy(mesh.position);
+        piece.quaternion.copy(mesh.quaternion);
+        piece.scale.copy(mesh.scale);
+        if (mesh.isSkinnedMesh) piece.bind(mesh.skeleton, mesh.bindMatrix);
+        return piece;
+    });
+};
+
+/**
+ * Change an imported model's file: what `change` does to a copy of it, saved as a new .glb.
+ * @param {object} part an imported mesh part
+ * @param {Function} change gets the copy; returns false to change nothing
+ * @param {number} [pictures] biggest size of its pictures
+ * @return {Promise<?string>} the new data, or null when nothing changed
+ */
+const repackPart = async (part, change, pictures = 2048) => {
+    const scene = await loadMesh(part);
+    const copy = isRigged(part) ? cloneRigged(scene) : scene.clone(true);
+    if (change(copy) === false) return null;
+    return toBase64(await (await exportGlb(copy, [], pictures)).arrayBuffer());
+};
+
+/** Loose parts inside a model with bones: each becomes a mesh of its own, still bending with the same bones. */
+const splitInside = part => repackPart(part, copy => {
+    let n = 0;
+    subsOf(copy).forEach(({mesh}) => {
+        const pieces = looseMeshes(mesh);
+        if (!pieces) return;
+        n += pieces.length;
+        pieces.forEach(p => mesh.parent.add(p));
+        mesh.removeFromParent();
+    });
+    return n > 0;
+});
+
+/**
+ * Take an imported model apart: one part for each mesh in it (and with `loose`, for each loose part of those), each
+ * where it was. Null when it's one piece. Throws when bones hold it together.
+ * @param {object} part an imported mesh part
+ * @param {object} [how] `loose`: split meshes into loose parts too; `center` (true): each piece turns around its own
+ * middle, instead of the model's
  * @return {Promise<?object[]>} the new parts
  */
-const separateMesh = async part => {
-    const scene = part.kind === 'mesh' && meshOf(part);
-    if (!scene) return null;
-    if (meshCache.get(part.id).rigged) throw new Error('A model with bones stays in one piece. Press Tab to edit it instead.');
+const separateMesh = async (part, {loose = false, center = true} = {}) => {
+    if (part.kind !== 'mesh') return null;
+    const scene = await loadMesh(part);
+    if (isRigged(part)) throw new Error('A model with bones stays one part: its meshes are listed under it instead.');
     const meshes = [];
     scene.updateMatrixWorld(true);
-    scene.traverse(o => o.isMesh && o.geometry.attributes.position && meshes.push(o));
+    subsOf(scene).forEach(({mesh}) => {
+        const pieces = loose && looseMeshes(mesh);
+        if (!pieces) {
+            meshes.push(mesh);
+            return;
+        }
+        pieces.forEach(p => {
+            p.matrixWorld.copy(mesh.matrixWorld);
+            meshes.push(p);
+        });
+    });
     if (meshes.length < 2) return null;
     const fit = part.fit || 1;
     const offset = part.offset || [0, 0, 0];
@@ -719,22 +1115,22 @@ const separateMesh = async part => {
         o.matrixWorld.decompose(copy.position, copy.quaternion, copy.scale);
         alone.add(copy);
         const data = toBase64(await (await exportGlb(alone)).arrayBuffer());
-        // Each piece turns around its own middle
         const box = new THREE.Box3().setFromObject(alone);
-        const middle = box.getCenter(new THREE.Vector3());
-        const own = middle.toArray();
+        const own = center ? box.getCenter(new THREE.Vector3()).toArray() : offset.slice();
         const shift = new THREE.Vector3(...own.map((v, i) => (v - offset[i]) * fit))
             .multiply(new THREE.Vector3(part.sx / 100, part.sy / 100, part.sz / 100))
             .applyEuler(new THREE.Euler(rad(part.pitch), -rad(part.yaw), -rad(part.roll), 'YXZ'));
         const tris = trianglesOf(alone, fit, own);
         const hull = fromTriangles(tris);
         if (tris.length / 9 > MAX_EDIT) hull.f = [];
-        const called = (o.name || o.parent.name || '').replace(/_\d+$/, '').replace(/_/g, ' ')
+        const called = (o.name || (o.parent && o.parent.name) || '').replace(/_\d+$/, '')
+            .replace(/_/g, ' ')
             .trim()
             .slice(0, 40);
         const name = uniqueName(names, called || part.name);
         names.push({name});
-        made.push(Object.assign({}, part, {id: partId(),
+        const {subs, ...rest} = part; // eslint-disable-line no-unused-vars
+        made.push(Object.assign({}, rest, {id: partId(),
             name,
             data,
             hull,
@@ -744,6 +1140,108 @@ const separateMesh = async part => {
             z: part.z + shift.z}));
     }
     return made;
+};
+
+/** Split an imported mesh part by its loose parts: new parts, or (with bones) new meshes inside it. */
+const separateLoose = async (part, center = true) => {
+    await loadMesh(part);
+    if (!isRigged(part)) return {parts: await separateMesh(part, {loose: true, center})};
+    const data = await splitInside(part);
+    return {data};
+};
+
+/** Name of the set a mesh would go in: "Eye_02_CloseEye" -> "Eye", "Mouth 3" -> "Mouth". */
+const setNameOf = key => {
+    // A word, then a number after a line or space ("Hero0045_Coat" is a name, not a numbered mesh)
+    const m = key.replace(/#\d+$/, '').match(/^([A-Za-z]+(?:[_ ][A-Za-z]+)*?)[_ ]\d+(?:[_ ].*)?$/);
+    return m ? m[1].replace(/_/g, ' ') : null;
+};
+
+/**
+ * Expression sets found in an imported model's meshes: meshes named the same but numbered ("Eye_01_Default",
+ * "Eye_02_CloseEye"...). The one called default (or the first) shows.
+ * @param {object} part an imported mesh part (loaded)
+ * @param {object[]} [have] sets the model has already (their meshes are left out)
+ * @return {object[]} new sets
+ */
+const findSets = (part, have = []) => {
+    const keys = subKeysOf(part) || [];
+    const taken = new Set([].concat(...have.map(s => s.items.filter(i => i.part === part.id).map(i => i.sub))));
+    const byName = new Map();
+    keys.forEach(key => {
+        const name = !taken.has(key) && setNameOf(key);
+        if (!name) return;
+        if (!byName.has(name)) byName.set(name, []);
+        byName.get(name).push(key);
+    });
+    const sets = [];
+    byName.forEach((list, name) => {
+        if (list.length < 2) return;
+        list.sort();
+        const items = list.map(sub => ({part: part.id, sub, name: sub.replace(/^[A-Za-z]+[_ ]?/, '').replace(/_/g, ' ') || sub}));
+        const def = list.findIndex(k => /default|normal|idle|base/i.test(k));
+        sets.push({name: uniqueName(have.concat(sets), name), items, on: Math.max(0, def)});
+    });
+    return sets;
+};
+
+const SPLIT_KEY = 'cozier3d.splitLoose';
+/** Whether imports split meshes by their loose parts too (a setting, kept in this browser). */
+const splitsOnImport = () => {
+    try {
+        return localStorage.getItem(SPLIT_KEY) === '1';
+    } catch (e) {
+        return false;
+    }
+};
+const setSplitsOnImport = on => {
+    try {
+        localStorage.setItem(SPLIT_KEY, on ? '1' : '0');
+    } catch (e) {
+        // private browsing: only for now
+    }
+};
+
+/**
+ * Imported models as they were made: every mesh a part of its own. Models with bones stay one part (the bones hold
+ * them together), with their meshes listed under it and their expression sets found.
+ * @param {object} model the model the parts were added to
+ * @param {string[]} ids the new parts
+ * @param {boolean} [loose] split meshes by their loose parts too
+ * @return {Promise<{model: object, ids: string[]}>} the model, and the parts that are new now
+ */
+const asImported = async (model, ids, loose = splitsOnImport()) => {
+    const parts = [];
+    const made = [];
+    let sets = (model.sets || []).slice();
+    for (const p of model.parts) {
+        if (!ids.includes(p.id) || p.kind !== 'mesh') {
+            parts.push(p);
+            if (ids.includes(p.id)) made.push(p.id);
+            continue;
+        }
+        let pieces = null;
+        try {
+            await loadMesh(p);
+            const tied = isRigged(p) || (model.bones || []).some(b => b.of === p.id);
+            if (tied) {
+                const data = loose && isRigged(p) ? await splitInside(p) : null;
+                const part = data ? Object.assign({}, p, {data}) : p;
+                if (data) await loadMesh(part);
+                sets = sets.concat(findSets(part, sets));
+                pieces = [part];
+            } else {
+                pieces = await separateMesh(p, {loose});
+            }
+        } catch (e) {
+            pieces = null; // stays as it came
+        }
+        parts.push(...(pieces || [p]));
+        made.push(...(pieces || [p]).map(x => x.id));
+    }
+    const next = Object.assign({}, model, {parts});
+    if (sets.length) next.sets = sets;
+    return {model: next, ids: made};
 };
 
 /** A copy of a part with a new id (imported mesh data is shared text, so this stays cheap). */
@@ -757,12 +1255,28 @@ const copyPart = (part, patch) => {
 export {
     MAX_EDIT,
     applyPose,
+    asImported,
+    findSets,
+    islandsOf,
+    isRigged,
+    loadMesh,
+    repackPart,
+    separateLoose,
+    setSplitsOnImport,
+    setNameOf,
+    showSets,
+    splitsOnImport,
+    subKeysOf,
+    subsOf,
     boxOfParts,
     buildModel,
     buildPart,
     buildRig,
     copyPart,
     disposeModel,
+    dressFaces,
+    imageMesh,
+    makeImagePart,
     exportGlb,
     exportModel,
     finishRig,

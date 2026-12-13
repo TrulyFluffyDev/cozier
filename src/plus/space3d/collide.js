@@ -280,7 +280,7 @@ const colliderOf = o => {
     const helpers = helpersOf(o.model);
     let pieces = [];
     o.model.parts.filter(p => !p.hidden).forEach(part => {
-        if (helpers.has(part.id)) return; // only there to cut another part
+        if (helpers.has(part.id) || part.kind === 'image') return; // only there to cut another part, or a picture
         const c = apply(m, [part.x - center[0], part.y - center[1], part.z - center[2]]);
         const pm = mul(m, scaled(rotation(part.yaw, part.pitch, part.roll),
             part.sx / 100, part.sy / 100, part.sz / 100));

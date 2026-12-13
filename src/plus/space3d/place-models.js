@@ -3,6 +3,7 @@
  */
 import {soundUpload} from '../../lib/file-uploader';
 import {importModels} from './import-model';
+import {asImported} from './model';
 import {uniqueName} from './rig';
 import {followParts} from './bones';
 import {addFolder, addObject, print, putInFolder, touch} from './state';
@@ -49,7 +50,7 @@ const credits = (before, credit) => [before, credit].filter((c, i, all) => c && 
  * @return {{model: object, ids: string[]}} the new model and the new parts
  */
 const addModels = (model, found) => {
-    const {models, name, credit} = found;
+    const {models, credit} = found;
     const spots = layOut(models);
     const size = model.size || [100, 100, 100];
     const center = model.center || [0, 0, 0];
@@ -57,10 +58,9 @@ const addModels = (model, found) => {
     // Beside what's there already
     const wide = Math.max(...models.map((m, i) => spots[i][0] + (m.size[0] / 2)));
     const aside = model.parts.length ? Math.round(center[0] + (size[0] / 2) + GAP + wide) : 0;
-    const groups = Array.from(new Set(model.parts.map(p => p.group).filter(Boolean))).map(g => ({name: g}));
-    const group = models.length > 1 ? {group: uniqueName(groups, name || 'Group')} : null;
+    // Not grouped: each comes in as it is, to pick and move on its own
     const parts = models.map((m, i) => Object.assign({}, m.part,
-        {x: spots[i][0] + aside, y: Math.round(floor + (m.size[1] / 2)), z: spots[i][1]}, group));
+        {x: spots[i][0] + aside, y: Math.round(floor + (m.size[1] / 2)), z: spots[i][1]}));
     const next = Object.assign({}, model, {parts: model.parts.concat(parts)});
     const bones = [].concat(model.bones || [], ...models.map((m, i) => followParts(m.bones, [m.part], [parts[i]])));
     if (bones.length) next.bones = bones;
@@ -109,8 +109,9 @@ const importFiles = async (vm, files, at = [0, 0, 0]) => {
             const target = await addObject(vm, called, {x: Math.round(at[0] + spots[i][0]),
                 y: Math.round(at[1] + (size[1] / 2)),
                 z: Math.round(at[2] + spots[i][1])});
-            target.cozier3d.model = Object.assign({rev: 1, parts: [part], size, center: [0, 0, 0]},
+            const whole = Object.assign({rev: 1, parts: [part], size, center: [0, 0, 0]},
                 anims.length ? {anims} : null, bones.length ? {bones} : null, credit ? {credit} : null);
+            target.cozier3d.model = (await asImported(whole, [part.id])).model;
             if (folder) putInFolder(target, folder);
             made.push(target);
         }

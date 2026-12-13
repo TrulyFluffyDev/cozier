@@ -34,6 +34,10 @@ const EASINGS = {
         if (t < 2.5 / 2.75) return (n * ((t - (2.25 / 2.75)) ** 2)) + 0.9375;
         return (n * ((t - (2.625 / 2.75)) ** 2)) + 0.984375;
     },
+    // Anime-style timing: very fast out of the start, slow into the pose (a strike), and a pull back before moving
+    snap: t => (t >= 1 ? 1 : 1 - (2 ** (-10 * t))),
+    windup: t => (2.7 * t * t * t) - (1.7 * t * t),
+    wobble: t => (t <= 0 || t >= 1 ? t : ((2 ** (-10 * t)) * Math.sin(((t * 10) - 0.75) * (2 * Math.PI / 3))) + 1),
     hold: () => 0
 };
 const EASING_NAMES = {smooth: 'Smooth',
@@ -42,6 +46,9 @@ const EASING_NAMES = {smooth: 'Smooth',
     out: 'End slow',
     back: 'Overshoot',
     bounce: 'Bounce',
+    snap: 'Snap (fast, then settles)',
+    windup: 'Wind up (pulls back first)',
+    wobble: 'Wobble',
     hold: 'Jump (no in-between)'};
 
 const mix = (a, b, k) => {
@@ -574,6 +581,41 @@ const PRESETS = {
         legL: [[0], [0.5, [10, 0, 8]]],
         legR: [[0], [0.5, [-6, 0, -10]]]
     }},
+    shoot: {name: 'Shoot', group: 'Character', len: 0.3, loop: false, tracks: {
+        torso: [[0, [0, -18, 0], null, null, 'snap'], [0.04, [-6, -14, 0]], [0.3, [0, -18, 0]]],
+        head: [[0, [0, 14, 0]]],
+        armR: [[0, [86, 0, 6], null, null, 'snap'], [0.04, [104, 0, 6]], [0.3, [86, 0, 6]]],
+        foreR: [[0, [8, 0, 0], null, null, 'snap'], [0.04, [24, 0, 0]], [0.3, [8, 0, 0]]],
+        armL: [[0, [80, 32, 0]], [0.3, [80, 32, 0]]],
+        foreL: [[0, [14, 25, 0]]]
+    }},
+    cast: {name: 'Cast', group: 'Character', len: 0.7, loop: false, tracks: {
+        _root: [[0, null, null, null, 'windup'], [0.25, null, [0, 6, 0], null, 'snap'], [0.7]],
+        torso: [[0, null, null, null, 'windup'], [0.22, [10, 30, 0], null, null, 'snap'], [0.34, [-14, -24, 0]], [0.7]],
+        armR: [[0, null, null, null, 'windup'], [0.22, [150, 0, -30], null, null, 'snap'], [0.34, [70, 0, 10]], [0.7]],
+        armL: [[0], [0.22, [40, 0, 50], null, null, 'snap'], [0.34, [90, 0, 20]], [0.7]],
+        head: [[0], [0.22, [-12, 0, 0]], [0.34, [6, 0, 0]], [0.7]]
+    }},
+    dash: {name: 'Dash', group: 'Character', len: 0.35, loop: false, tracks: {
+        _root: [[0, null, null, null, 'snap'], [0.06, [-28, 0, 0], [0, -6, 0]], [0.25, [-24, 0, 0], [0, -5, 0]], [0.35]],
+        armL: [[0, null, null, null, 'snap'], [0.06, [-60, 0, 20]], [0.35]],
+        armR: [[0, null, null, null, 'snap'], [0.06, [-60, 0, -20]], [0.35]],
+        legL: [[0, null, null, null, 'snap'], [0.06, [50, 0, 0]], [0.35]],
+        legR: [[0, null, null, null, 'snap'], [0.06, [-35, 0, 0]], [0.35]],
+        shinL: [[0], [0.06, [-70, 0, 0]], [0.35]],
+        shinR: [[0], [0.06, [-20, 0, 0]], [0.35]]
+    }},
+    victory: {name: 'Victory', group: 'Character', len: 1.6, loop: false, tracks: {
+        _root: [[0, null, null, null, 'windup'], [0.3, null, [0, -8, 0], null, 'snap'], [0.55, [0, 180, 0], [0, 14, 0], null, 'bounce'],
+            [0.9, [0, 360, 0]], [1.6, [0, 360, 0]]],
+        armR: [[0], [0.3, [-20, 0, -20], null, null, 'snap'], [0.55, [170, 0, -10], null, null, 'wobble'], [1.6, [165, 0, -14]]],
+        armL: [[0], [0.3, [-20, 0, 20]], [0.9, [30, 0, 60], null, null, 'wobble'], [1.6, [25, 0, 55]]],
+        head: [[0], [0.3, [14, 0, 0]], [0.9, [-14, 0, 8]], [1.6, [-12, 0, 8]]],
+        legL: [[0], [0.3, [40, 0, 0]], [0.55, [20, 0, 0]], [0.9]],
+        legR: [[0], [0.3, [40, 0, 0]], [0.55, [-10, 0, 0]], [0.9]],
+        shinL: [[0], [0.3, [-70, 0, 0]], [0.55, [-50, 0, 0]], [0.9]],
+        shinR: [[0], [0.3, [-70, 0, 0]], [0.55, [-20, 0, 0]], [0.9]]
+    }},
     bob: {name: 'Float', group: 'Anything', len: 2, loop: true, tracks: {_root: [[0], [1, null, [0, 14, 0]]]}},
     spin: {name: 'Spin', group: 'Anything', len: 2, loop: true, tracks: {
         _root: [[0, [0, 0, 0], null, null, 'linear'], [2, [0, 360, 0], null, null, 'linear']]}},
@@ -755,6 +797,7 @@ const retarget = (anim, from, to) => {
 };
 
 export {
+    EASINGS,
     EASING_NAMES,
     PRESETS,
     REST,

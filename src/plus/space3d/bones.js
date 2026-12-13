@@ -445,10 +445,10 @@ const addRig = (model, kind, ids, more) => {
 
 /** What an imported bone is, from its name in whatever program it's from. */
 const roleOfBone = (name, x, names) => {
-    const n = name.replace(/^.*:/, '').replace(/^(mixamorig\d*|bip\d*|def|org|valvebiped)[_\- .]*/i, '')
+    const n = name.replace(/^.*:/, '').replace(/^(mixamorig\d*|ref[_ ]?bip\d*|bip\d*|b_+|b +|def|org|valvebiped)[_\- .]*/i, '')
         .replace(/([a-z])([A-Z])/g, '$1 $2')
         .toLowerCase();
-    if (/finger|thumb|index|middle|ring|pinky|toe|twist|roll|shoulder|clavicle|collar|\bik\b|pole|target|end$|nub$|eye|jaw|hair/.test(n)) return '';
+    if (/finger|thumb|index|middle|ring|pinky|toe|twist|roll|shoulder|clavicle|collar|\bik\b|pole|target|end$|nub$|eye|jaw|hair|point|weapon|ribbon|skirt|cape|prop|acc(_|\b)|hat\b|bag|armature|root$|^scene/.test(n)) return '';
     let side = x <= 0 ? 'L' : 'R';
     if (/left|(^|[^a-z])l([^a-z]|$)/.test(n)) side = 'L';
     else if (/right|(^|[^a-z])r([^a-z]|$)/.test(n)) side = 'R';

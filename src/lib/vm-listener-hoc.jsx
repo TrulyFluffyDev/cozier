@@ -38,6 +38,16 @@ let compileErrorCounter = 0;
  * @param {EventTarget} target where a key went
  * @return {boolean} whether it is something you type text into
  */
+const NOT_TEXT = /^(button|checkbox|radio|range|color|file)$/;
+// Right clicks open the editor's own menus, not the browser's (text boxes keep theirs for copy and paste)
+const noBrowserMenu = e => {
+    const t = e.target;
+    const text = t && (t.isContentEditable || t.tagName === 'TEXTAREA' ||
+        (t.tagName === 'INPUT' && !NOT_TEXT.test(t.type)));
+    if (text) return;
+    e.preventDefault();
+};
+
 const isTyping = target => {
     if (!target || target === document || target === document.body || !target.tagName) return false;
     if (target.isContentEditable) return true;
@@ -93,6 +103,7 @@ const vmListenerHOC = function (WrappedComponent) {
         componentDidMount () {
             if (this.props.attachKeyboardEvents) {
                 document.addEventListener('keydown', this.handleKeyDown);
+                document.addEventListener('contextmenu', noBrowserMenu);
                 document.addEventListener('keyup', this.handleKeyUp);
             }
             this.props.vm.postIOData('userData', {username: this.props.username});
@@ -111,6 +122,7 @@ const vmListenerHOC = function (WrappedComponent) {
         componentWillUnmount () {
             if (this.props.attachKeyboardEvents) {
                 document.removeEventListener('keydown', this.handleKeyDown);
+                document.removeEventListener('contextmenu', noBrowserMenu);
                 document.removeEventListener('keyup', this.handleKeyUp);
             }
 

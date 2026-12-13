@@ -13,7 +13,7 @@ import {leftTurns} from './camera-preset';
 import {applyTexture, onTextureLoad} from './textures';
 import {LIB} from './render';
 import RigEditor from './rig-editor';
-import {boxOfParts, buildPart, buildRig, disposeModel, finishRig, measure, meshGeometry} from './model';
+import {boxOfParts, buildPart, buildRig, disposeModel, dressFaces, finishRig, measure, meshGeometry, showSets} from './model';
 import {helpersOf, meshWith, mirrorAxes} from './modifiers';
 import {faceNormal} from './math';
 import {average, convertSelection, count, edgeOf, edgesOf, moveWeighted, point, pointsOf, softWeights} from './poly';
@@ -292,6 +292,7 @@ class ModelEditor {
             this.parts.add(obj);
             this.objects.set(part.id, obj);
         });
+        showSets(this.parts, model);
         this.box = boxOfParts(this.parts);
         const loading = model && model.parts.some(p => p.kind === 'mesh' && !p.hidden && !this.objects.get(p.id).children.length);
         // The floor goes under the model once, and then stays put: moving parts down doesn't take it along
@@ -355,8 +356,22 @@ class ModelEditor {
         });
     }
 
+    /** Show other choices of expression sets for a moment (null: what the model says). */
+    previewSets (choice) {
+        if (!this.model) return;
+        this.parts.traverse(o => {
+            if (!o.userData.sub) return;
+            const part = this.model.parts.find(p => p.id === o.userData.of) || {};
+            o.visible = !((part.subs || {})[o.userData.sub] || {}).hidden;
+        });
+        showSets(this.parts, this.model, choice);
+        this.dirty = true;
+    }
+
     select (ids) {
         this.picked = ids.filter(id => this.objects.has(id));
+        // Out of Edit Mode, its points and lines go
+        if (!this.edit || this.rig) this.clearOverlay();
         this.selected = this.picked[this.picked.length - 1] || null;
         const obj = this.selected && this.objects.get(this.selected);
         this.outlines.children.slice().forEach(o => {
@@ -612,9 +627,15 @@ class ModelEditor {
         if (!obj || !part) return;
         if (obj.geometry.userData.face) obj.geometry.dispose();
         const ghost = obj.userData.helper;
-        obj.geometry = meshGeometry(meshWith(Object.assign({}, part, {mesh}), this.model), part.smooth,
-            ghost ? null : part.color);
-        if (part.tex && !ghost) applyTexture(obj, part.tex, [part.sx / 100, part.sy / 100, part.sz / 100]);
+        const shown = meshWith(Object.assign({}, part, {mesh}), this.model);
+        obj.geometry = meshGeometry(shown, part.smooth, ghost ? null : part.color);
+        if (ghost) {
+            // just the shape
+        } else if (Array.isArray(obj.material)) {
+            dressFaces(obj, part, shown, null);
+        } else if (part.tex) {
+            applyTexture(obj, part.tex, [part.sx / 100, part.sy / 100, part.sz / 100]);
+        }
         this.drawOverlay(mesh, keepPivot);
     }
 

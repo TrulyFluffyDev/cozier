@@ -4,7 +4,7 @@ import {MenuItem, MenuSection} from '../../components/menu/menu.jsx';
 import {usePlusState} from '../store';
 import {toggleLook} from '../look';
 import {toggleCostumeMotion} from '../motion';
-import {PRESETS, setCameraPreset} from '../space3d/camera-preset';
+import {BONE_LOOKS, PRESETS, setBoneLook, setCameraPreset} from '../space3d/camera-preset';
 import useSpace from '../space3d/use-space';
 
 /**
@@ -42,26 +42,41 @@ const CostumeMotionMenuItem = () => {
 };
 
 /**
- * Settings of the 3D editor: which mouse button turns the camera. Only there in 3D.
- * @returns {?React.ReactElement} menu section
+ * Settings of the 3D editor: which mouse button turns the camera, and how bones look. Only there in 3D.
+ * @returns {?React.ReactElement} menu sections
  */
 const CameraPresetItems = () => {
-    const {cameraPreset} = usePlusState();
+    const {cameraPreset, boneLook} = usePlusState();
     if (useSpace() !== '3d') return null;
     return (
-        <MenuSection>
-            {PRESETS.map(([id, label]) => (
-                <MenuItem
-                    key={id}
-                    onClick={() => setCameraPreset(id)}
-                >
-                    <span style={{display: 'inline-flex', alignItems: 'center', gap: '0.5rem'}}>
-                        <span style={{width: '0.75rem', opacity: cameraPreset === id ? 1 : 0}}>{'✓'}</span>
-                        {label}
-                    </span>
-                </MenuItem>
-            ))}
-        </MenuSection>
+        <React.Fragment>
+            <MenuSection>
+                {PRESETS.map(([id, label]) => (
+                    <MenuItem
+                        key={id}
+                        onClick={() => setCameraPreset(id)}
+                    >
+                        <span style={{display: 'inline-flex', alignItems: 'center', gap: '0.5rem'}}>
+                            <span style={{width: '0.75rem', opacity: cameraPreset === id ? 1 : 0}}>{'✓'}</span>
+                            {label}
+                        </span>
+                    </MenuItem>
+                ))}
+            </MenuSection>
+            <MenuSection>
+                {BONE_LOOKS.map(([id, label]) => (
+                    <MenuItem
+                        key={id}
+                        onClick={() => setBoneLook(id)}
+                    >
+                        <span style={{display: 'inline-flex', alignItems: 'center', gap: '0.5rem'}}>
+                            <span style={{width: '0.75rem', opacity: boneLook === id ? 1 : 0}}>{'✓'}</span>
+                            {label}
+                        </span>
+                    </MenuItem>
+                ))}
+            </MenuSection>
+        </React.Fragment>
     );
 };
 

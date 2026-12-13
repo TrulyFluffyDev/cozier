@@ -297,9 +297,11 @@ const seenFrom = (mesh, from, to) => {
 };
 
 const shapes = new Map();
+const IMAGE_SIDE = {v: [-50, -50, 0, 50, -50, 0, 50, 50, 0, -50, 50, 0], f: [[0, 1, 2, 3]]};
 const plainMesh = part => {
     if (part.kind === 'poly') return part.mesh;
     if (part.kind === 'mesh') return part.hull && part.hull.f.length ? part.hull : null;
+    if (part.kind === 'image') return IMAGE_SIDE;
     if (!shapes.has(part.shape)) shapes.set(part.shape, primitive(part.shape));
     return shapes.get(part.shape);
 };

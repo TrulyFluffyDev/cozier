@@ -38,7 +38,9 @@ class RigEditor {
     constructor (view, on) {
         this.view = view;
         this.on = on;
-        this.shapes = new BoneShapes();
+        this.shapes = new BoneShapes(() => {
+            view.dirty = true;
+        });
         this.pivot = new THREE.Object3D();
         view.scene.add(this.shapes, this.pivot);
         this.state = {picked: [], end: 'body', brush: null};
