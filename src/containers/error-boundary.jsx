@@ -2,6 +2,7 @@ import React from 'react';
 import PropTypes from 'prop-types';
 import CrashMessageComponent from '../components/crash-message/crash-message.jsx';
 import log from '../lib/log.js';
+import {downloadNow, onCrash} from '../plus/crash-guard';
 
 class ErrorBoundary extends React.Component {
     constructor (props) {
@@ -27,6 +28,9 @@ class ErrorBoundary extends React.Component {
             componentStack: 'Unknown component stack'
         };
 
+        // Cozier: save the work first, so reloading never loses it
+        onCrash();
+
         // only remember the first error: later errors might just be side effects of that first one
         if (!this.state.error) {
             // store error & errorInfo for debugging
@@ -48,7 +52,7 @@ class ErrorBoundary extends React.Component {
     }
 
     handleReload () {
-        window.location.replace(window.location.origin + window.location.pathname);
+        onCrash().then(() => window.location.replace(window.location.origin + window.location.pathname));
     }
 
     formatErrorMessage () {
@@ -79,6 +83,7 @@ class ErrorBoundary extends React.Component {
             return (
                 <CrashMessageComponent
                     errorMessage={this.formatErrorMessage()}
+                    onDownload={downloadNow}
                     onReload={this.handleReload}
                 />
             );

@@ -47,13 +47,21 @@ test('anchors push a sprite toward its edge by half the extra screen size', () =
     assert.deepEqual(offsetOf(sprite), [160, 20]);
     // Clones share the anchor of their sprite
     assert.deepEqual(offsetOf({sprite: sprite.sprite, isOriginal: false}), [160, 20]);
-    // The person changing the project's own size in the editor moves what scripts are written for
+    // Changing the size in the editor, while stopped, works the same, and so does any size after that
     resize(800, 400, false);
-    assert.equal(offsetOf(sprite), null);
+    assert.deepEqual(offsetOf(sprite), [160, 20]);
+    resize(320, 360, false);
+    assert.deepEqual(offsetOf(sprite), [-80, 0]);
+    resize(1280, 720, true);
+    assert.deepEqual(offsetOf(sprite), [400, 180]);
     // 3D objects and HUD pieces with their own pin don't use anchors
     assert.equal(offsetOf(Object.assign({cozier3d: {}}, sprite)), null);
     setAnchor(sprite, 'center');
     assert.equal(anchorOf(sprite), 'center');
-    resize(480, 360, true);
+    // Nothing anchored: the size is just the project's size again, and the next anchor starts from it
+    resize(640, 480, false);
+    setAnchor(sprite, 'left');
     assert.equal(offsetOf(sprite), null);
+    resize(480, 480, true);
+    assert.deepEqual(offsetOf(sprite), [80, 0]);
 });

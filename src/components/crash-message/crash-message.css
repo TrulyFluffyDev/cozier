@@ -40,3 +40,7 @@
     white-space: pre-wrap;
     font-family: monospace;
 }
+
+.reload-button + .reload-button {
+    margin-left: 0.5rem;
+}

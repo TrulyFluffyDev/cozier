@@ -1611,3 +1611,31 @@
     background: #2a2f3a center / contain no-repeat;
     cursor: pointer;
 }
+
+/* A panel that failed (panel-guard.jsx) */
+.panel-failed {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 1rem;
+    background: var(--ui-primary);
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    text-align: center;
+}
+
+.panel-failed-button {
+    height: 1.5rem;
+    padding: 0 0.75rem;
+    border: 1px solid var(--ui-black-transparent);
+    border-radius: 4px;
+    background: var(--ui-secondary);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}

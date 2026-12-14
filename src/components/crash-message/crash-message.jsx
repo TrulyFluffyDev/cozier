@@ -47,6 +47,25 @@ const CrashMessage = props => (
                     />
                 </p>
             )}
+            <p>
+                <FormattedMessage
+                    defaultMessage="A copy of your project was saved. It opens after you reload."
+                    description="Tells the user their work was backed up when the page crashed"
+                    id="cozier.crashMessage.backedUp"
+                />
+            </p>
+            {props.onDownload && (
+                <button
+                    className={styles.reloadButton}
+                    onClick={props.onDownload}
+                >
+                    <FormattedMessage
+                        defaultMessage="Download project"
+                        description="Button to save the project to the computer when the page crashes"
+                        id="cozier.crashMessage.download"
+                    />
+                </button>
+            )}
             <button
                 className={styles.reloadButton}
                 onClick={props.onReload}
@@ -64,6 +83,7 @@ const CrashMessage = props => (
 CrashMessage.propTypes = {
     eventId: PropTypes.string,
     errorMessage: PropTypes.string,
+    onDownload: PropTypes.func,
     onReload: PropTypes.func.isRequired
 };
 

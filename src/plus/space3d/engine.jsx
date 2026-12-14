@@ -20,6 +20,7 @@ import Splitters from './splitters.jsx';
 import ModelView from './model-view.jsx';
 import AnimateView from './animate-view.jsx';
 import LightingView from './lighting-view.jsx';
+import PanelGuard from './panel-guard.jsx';
 import SpriteBar, {is2D, isFlat} from './sprite-bar.jsx';
 import {TexturePanel} from './model-panels.jsx';
 import {hasModel} from './model';
@@ -1726,12 +1727,17 @@ const Engine = ({vm, activeTabIndex, onActivateTab, onOpenLibrary, onFullScreen}
             />
             <Output />
             <Splitters />
-            <Inspector
-                focus={plus.engineFocus || null}
-                viewRef={viewRef}
-                vm={vm}
-                onOpenLooks={() => showView(1)}
-            />
+            <PanelGuard
+                name="Inspector"
+                area="right"
+            >
+                <Inspector
+                    focus={plus.engineFocus || null}
+                    viewRef={viewRef}
+                    vm={vm}
+                    onOpenLooks={() => showView(1)}
+                />
+            </PanelGuard>
             {shownView === 1 ? (
                 <SpriteBar
                     vm={vm}
@@ -1739,19 +1745,26 @@ const Engine = ({vm, activeTabIndex, onActivateTab, onOpenLibrary, onFullScreen}
                 />
             ) : null}
             {view === 'animate' && editingObject ? (
-                <AnimateView
+                <PanelGuard
                     key={`animate-${editingObject.id}`}
-                    target={editingObject}
-                    vm={vm}
-                    onImport={files => importFiles(vm, files).then(made => made.length && vm.setEditingTarget(made[0].id))}
-                />
+                    name="Animate"
+                >
+                    <AnimateView
+                        target={editingObject}
+                        vm={vm}
+                        onImport={files => importFiles(vm, files)
+                            .then(made => made.length && vm.setEditingTarget(made[0].id))}
+                    />
+                </PanelGuard>
             ) : null}
-            {view === 'lighting' ? <LightingView vm={vm} /> : null}
+            {view === 'lighting' ? <PanelGuard name="Lighting"><LightingView vm={vm} /></PanelGuard> : null}
             {view === 'model' && editingObject ? (
-                <ModelView
+                <PanelGuard
                     key={editingObject.id}
-                    target={editingObject}
-                />
+                    name="Model"
+                >
+                    <ModelView target={editingObject} />
+                </PanelGuard>
             ) : null}
         </React.Fragment>
     );

@@ -84,6 +84,16 @@ const notify = () => {
     listeners.forEach(fn => fn());
 };
 
+/**
+ * Something you built changed: tell the editor, so it warns before leaving the page and makes restore points.
+ * Changes made while the game runs are undone on stop, so they don't count.
+ */
+const changed = () => {
+    notify();
+    // eslint-disable-next-line no-use-before-define
+    if (vmRef && !snapshot) vmRef.runtime.emitProjectChanged();
+};
+
 const subscribe = fn => {
     listeners.add(fn);
     return () => listeners.delete(fn);
@@ -103,7 +113,7 @@ const getFolders = () => folders;
 const putInFolder = (target, name) => {
     if (name) target.cozierFolder = name;
     else delete target.cozierFolder;
-    notify();
+    changed();
 };
 
 /** Make a folder. Returns the name it got. */
@@ -111,7 +121,7 @@ const addFolder = base => {
     let name = base;
     for (let i = 2; folders.includes(name); i++) name = `${base} ${i}`;
     folders = folders.concat(name);
-    notify();
+    changed();
     return name;
 };
 
@@ -121,7 +131,7 @@ const renameFolder = (runtime, from, to) => {
     runtime.targets.forEach(t => {
         if (t.cozierFolder === from) t.cozierFolder = to;
     });
-    notify();
+    changed();
 };
 
 /** Remove a folder. What was in it stays. */
@@ -130,7 +140,7 @@ const removeFolder = (runtime, name) => {
     runtime.targets.forEach(t => {
         if (t.cozierFolder === name) delete t.cozierFolder;
     });
-    notify();
+    changed();
 };
 
 const num = (v, d) => {
@@ -248,7 +258,7 @@ const setLinker = fn => {
 const updateWorld = patch => {
     const camera = patch.camera ? Object.assign({}, world.camera, patch.camera) : world.camera;
     world = Object.assign({}, world, patch, {camera});
-    notify();
+    changed();
 };
 
 /** Change the lighting settings (lighting.js). */
@@ -283,7 +293,7 @@ const removeLight = id => updateLighting({lights: world.lighting.lights.filter(l
 const updateObject = (target, patch) => {
     if (!target || !target.cozier3d) return;
     Object.assign(target.cozier3d, patch);
-    notify();
+    changed();
 };
 
 let vmRef = null;
@@ -341,7 +351,7 @@ const makeFlat = target => {
     if (direction !== 90) target.setDirection(direction);
     setSelected(target.id);
     refreshPalette();
-    notify();
+    changed();
 };
 
 /** Whether sprites picked in the library next are for the 'screen' (HUD) or stand in the 'world'. */
@@ -606,7 +616,7 @@ const addObject = (vm, name, data) => {
         showIn2D(target);
         setSelected(target.id);
         refreshPalette();
-        notify();
+        changed();
         return target;
     });
 };
@@ -696,7 +706,7 @@ const addHudSprite = (vm, kind) => {
         const target = vm.editingTarget;
         setSelected(target.id);
         if (HUD_DEFAULTS[kind]) editHud(vm, target, Object.assign({kind}, HUD_DEFAULTS[kind]));
-        notify();
+        changed();
         if (kind !== 'button') return target;
         return Promise.resolve(vm.shareBlocksToTarget(script([
             ['event_whenthisspriteclicked'],
@@ -765,7 +775,7 @@ const setSpace = next => {
     if (next === space) return;
     space = next === '3d' ? '3d' : '2d';
     refreshPalette();
-    notify();
+    changed();
 };
 
 /** Whether the project still only holds the sprite a new project starts with, with nothing made in it. */
@@ -832,7 +842,7 @@ export {
     OBJECT_DEFAULTS,
     install,
     subscribe,
-    notify as touch,
+    changed as touch,
     getVersion,
     getVm,
     setShowHitboxes,

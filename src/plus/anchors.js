@@ -1,7 +1,8 @@
 /**
  * Screen anchors: a sprite, with all its clones, can be anchored to an edge or corner of the screen, so UI stays
  * there when the screen is another shape (Device preview, a phone or TV size saved in Devices, the "set stage size"
- * block, the 3D game screen). Scripts keep using the coordinates of the project's own screen size ("base"): an
+ * block, the stage size in the editor, the 3D game screen). Scripts keep using the coordinates of the screen size
+ * the project had when the first sprite was anchored ("base"): an
  * anchored sprite is only drawn further toward its edge by half of how much wider or taller the screen is. So
  * "go to x: 200 y: 150" still works, and clicking, touching and edges follow what's drawn. Same in 2D and 3D (the
  * 3D game screen is the stage). Saved in the project as `extensionStorage.cozierAnchors`.
@@ -85,13 +86,16 @@ const placeAll = () => {
 const setAnchor = (target, anchor) => {
     if (!target || !target.sprite || target.isStage) return;
     const name = target.sprite.name;
+    // The first anchor fixes the size anchored sprites are placed for: the project's screen as it is now
+    if (!Object.keys(anchors).length && vmRef && !player && !previewing()) {
+        base = {width: vmRef.runtime.stageWidth, height: vmRef.runtime.stageHeight};
+    }
     if (valid(anchor)) {
         anchors = Object.assign({}, anchors, {[name]: anchor});
     } else {
         anchors = Object.assign({}, anchors);
         delete anchors[name];
     }
-    if (!base && vmRef) base = {width: vmRef.runtime.stageWidth, height: vmRef.runtime.stageHeight};
     placeAll();
     if (vmRef && !fromScript()) vmRef.runtime.emitProjectChanged();
     notify();
@@ -179,9 +183,10 @@ const installAnchors = (vm, opts) => {
     runtime.on('PROJECT_LOADED', () => load(runtime));
     runtime.on('targetWasCreated', () => patchTargets(runtime));
     runtime.on('STAGE_SIZE_CHANGED', (width, height) => {
-        // Changing the project's own screen size in the editor moves what scripts are written for. Trying a device,
-        // a size picked by the player for this device, or a block changing it, doesn't.
-        if (!player && !fromScript() && !previewing()) base = {width, height};
+        // Until something is anchored, the screen size is simply the project's size. Once something is, that size is
+        // what anchored sprites are placed for, and any new size (the editor, a block, a device, the player, while
+        // running or not) moves them toward their edges.
+        if (!Object.keys(anchors).length && !player && !fromScript() && !previewing()) base = {width, height};
         placeAll();
     });
 

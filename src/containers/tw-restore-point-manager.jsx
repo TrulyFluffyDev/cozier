@@ -4,13 +4,16 @@ import {intlShape, injectIntl, defineMessages} from 'react-intl';
 import PropTypes from 'prop-types';
 import bindAll from 'lodash.bindall';
 import {showAlertWithTimeout, showStandardAlert} from '../reducers/alerts';
-import {closeLoadingProject, closeRestorePointModal, openLoadingProject} from '../reducers/modals';
+import {
+    closeLoadingProject, closeRestorePointModal, openLoadingProject, openRestorePointModal
+} from '../reducers/modals';
 import {LoadingStates, getIsShowingProject, onLoadedProject, requestProjectUpload} from '../reducers/project-state';
 import {setFileHandle} from '../reducers/tw';
 import TWRestorePointModal from '../components/tw-restore-point-modal/restore-point-modal.jsx';
 import RestorePointAPI from '../lib/tw-restore-point-api';
 import log from '../lib/log';
 import downloadBlob from '../lib/download-blob.js';
+import {installCrashGuard, lostLastTime, setDirty} from '../plus/crash-guard';
 
 /* eslint-disable no-alert */
 
@@ -81,6 +84,17 @@ class TWRestorePointManager extends React.Component {
 
         RestorePointAPI.deleteLegacyRestorePoint();
         this.props.vm.on('PROJECT_CHANGED', this.handleProjectChanged);
+
+        // Cozier: back up when the page might die, and bring the work back if it did
+        installCrashGuard(this.props.vm, () => this.props.projectTitle);
+        setDirty(this.props.projectChanged);
+        if (lostLastTime) {
+            RestorePointAPI.getAllRestorePoints()
+                .then(data => {
+                    if (data.restorePoints.length) this.props.onOpenModal();
+                })
+                .catch(() => {});
+        }
     }
 
     componentWillReceiveProps (nextProps) {
@@ -91,6 +105,10 @@ class TWRestorePointManager extends React.Component {
                 restorePoints: []
             });
         }
+    }
+
+    componentDidUpdate (prevProps) {
+        if (prevProps.projectChanged !== this.props.projectChanged) setDirty(this.props.projectChanged);
     }
 
     componentWillUnmount () {
@@ -339,6 +357,7 @@ TWRestorePointManager.propTypes = {
     onStartLoadingRestorePoint: PropTypes.func.isRequired,
     onFinishLoadingRestorePoint: PropTypes.func.isRequired,
     onCloseModal: PropTypes.func.isRequired,
+    onOpenModal: PropTypes.func.isRequired,
     loadingState: PropTypes.oneOf(LoadingStates).isRequired,
     isShowingProject: PropTypes.bool.isRequired,
     isModalVisible: PropTypes.bool.isRequired,
@@ -377,7 +396,8 @@ const mapDispatchToProps = dispatch => ({
         dispatch(closeLoadingProject());
         dispatch(setFileHandle(null));
     },
-    onCloseModal: () => dispatch(closeRestorePointModal())
+    onCloseModal: () => dispatch(closeRestorePointModal()),
+    onOpenModal: () => dispatch(openRestorePointModal())
 });
 
 export default injectIntl(connect(
