@@ -187,10 +187,21 @@ class Stage extends React.Component {
         ];
     }
     getColorInfo (x, y) {
+        // Cozier: the stage can be hidden (3D, Focus mode) and then has no size: there's nothing to pick from, and
+        // reading pixels would divide by zero and crash the magnifier
+        const canvas = this.renderer.canvas;
+        if (!canvas || !canvas.clientWidth || !canvas.clientHeight || !Number.isFinite(x) || !Number.isFinite(y)) {
+            return null;
+        }
+        const info = this.renderer.extractColor(x, y, colorPickerRadius);
+        if (!info || !Number.isFinite(info.width) || !Number.isFinite(info.height) ||
+            info.width <= 0 || info.height <= 0) {
+            return null;
+        }
         return {
             x: x,
             y: y,
-            ...this.renderer.extractColor(x, y, colorPickerRadius)
+            ...info
         };
     }
     handleDoubleClick (e) {
@@ -271,7 +282,7 @@ class Stage extends React.Component {
         }
         this.props.vm.postIOData('mouse', data);
 
-        if (this.props.isColorPicking &&
+        if (this.props.isColorPicking && this.state.colorInfo &&
             mousePosition[0] > 0 && mousePosition[0] < this.rect.width &&
             mousePosition[1] > 0 && mousePosition[1] < this.rect.height
         ) {
