@@ -9,7 +9,7 @@ import {getSpace} from './state';
 import {ANIM_ID, CAMERA_ID, FLAT_ID, HUD_ID, OBJECT_ID, PHYSICS_ID} from './blocks';
 import {LIGHT_ID} from './blocks-light';
 
-const ONLY_2D = ['cozierPhysics', 'cozierAnimation'];
+const ONLY_2D = ['cozierPhysics', 'cozierAnimation', 'cozierRig'];
 
 /**
  * @param {Array<{id: string, xml: string}>} categories extension categories

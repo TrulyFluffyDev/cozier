@@ -18,6 +18,7 @@ import * as batch from './costume-batch';
 import * as plugins from '../plugins';
 import * as packs from './asset-packs';
 import styles from './design-bar.css';
+import RigView from '../rig2d/rig-view.jsx';
 
 const Icon = ({d, title}) => (
     <svg
@@ -60,6 +61,7 @@ const ICONS = {
     unlock: 'M4 7h8v7H4zM5.5 7V5a2.5 2.5 0 0 1 4.8-1',
     up: 'M8 13V3M4 7l4-4 4 4',
     arrange: 'M2.5 2.5h6v6h-6zM7.5 7.5h6v6h-6z',
+    rig: 'M3 13l4-5 6 2M3 13a1.5 1.5 0 1 0 0 .01M7 8a1.5 1.5 0 1 0 0 .01M13 10a1.5 1.5 0 1 0 0 .01M7 2.5a2 2 0 1 0 0 4a2 2 0 1 0 0-4',
     path: 'M2.5 12.5c3-9 8 1 11-9M1.5 11.5h2v2h-2zM12.5 2.5h2v2h-2z',
     style: 'M2 3.5h12M2 8h12M2 12.5h12',
     colors: 'M8 2a6 6 0 1 0 0 12c1 0 1.5-.8 1-1.6-.6-1 .1-2.4 1.4-2.4H12a2 2 0 0 0 2-2A6 6 0 0 0 8 2zM5 7.5h.01M7 4.5h.01M10.5 5h.01',
@@ -247,6 +249,7 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged, toolHost, c
     const [picked, setPicked] = useState(null); // costume indexes for batch edits (null = current only)
     const [renamePattern, setRenamePattern] = useState('walk_##');
     const [pluginTools, setPluginTools] = useState(plugins.getTools());
+    const [rigOpen, setRigOpen] = useState(false);
     const refresh = () => setTick(t => t + 1);
 
     // Keep the numbers fresh after dragging/resizing on the canvas
@@ -324,6 +327,18 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged, toolHost, c
         <React.Fragment>
             {toolHost ? ReactDOM.createPortal(
                 <div className={styles.rail}>
+                    <button
+                        className={`${styles.railButton} ${rigOpen ? styles.active : ''}`}
+                        title="Rig: bones, poses and frames for this costume"
+                        aria-label="Rig"
+                        onClick={() => {
+                            // save what's on the canvas first, so the rig sees it
+                            ops.commit();
+                            setRigOpen(!rigOpen);
+                        }}
+                    >
+                        <Icon d={ICONS.rig} />
+                    </button>
                     <Menu label="Arrange" title="Rotate, center, mirror and repeat">
                         {close => (
                             <React.Fragment>
@@ -631,6 +646,13 @@ const DesignBar = ({vm, isVector, selectedItems, onSelectionChanged, toolHost, c
                     </Menu>
                 </div>,
                 toolHost
+            ) : null}
+            {canvasHost && rigOpen ? ReactDOM.createPortal(
+                <RigView
+                    vm={vm}
+                    onClose={() => setRigOpen(false)}
+                />,
+                canvasHost
             ) : null}
             {canvasHost ? ReactDOM.createPortal(
                 <React.Fragment>

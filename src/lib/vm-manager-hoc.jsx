@@ -22,6 +22,8 @@ import {EXTENSION_ID as PHYSICS_ID, createPhysics} from '../plus/extensions/phys
 import {EXTENSION_ID as SLEEPR_ID, createSleepr} from '../plus/extensions/sleepr';
 import {getStatus as getSleeprStatus, subscribe as subscribeSleepr} from '../plus/sleepr/client';
 import {EXTENSION_ID as PARTICLES_ID, createParticles} from '../plus/extensions/particles';
+import {EXTENSION_ID as RIG_ID, createRig} from '../plus/extensions/rig';
+import {installRig2D} from '../plus/rig2d/rig-state';
 import {SPACE3D_EXTENSIONS} from '../plus/space3d/blocks';
 import {install as installSpace3D} from '../plus/space3d/state';
 import {install as installPhysics3D} from '../plus/space3d/physics';
@@ -72,17 +74,19 @@ const vmManagerHOC = function (WrappedComponent) {
                 );
                 [[DATA_ID, createData], [ANIMATION_ID, createAnimation],
                     [PHYSICS_ID, createPhysics], [SLEEPR_ID, createSleepr],
-                    [PARTICLES_ID, () => createParticles(this.props.vm)]]
+                    [PARTICLES_ID, () => createParticles(this.props.vm)], [RIG_ID, createRig]]
                     .forEach(([id, create]) => this.props.vm.extensionManager.addBuiltinExtension(id, create()));
                 // plus: 3D space (its blocks only show in 3D projects)
                 installSpace3D(this.props.vm);
                 installPhysics3D(this.props.vm.runtime);
                 installAnimator3D(this.props.vm.runtime);
+                // plus: 2D rigs (bones and poses for costumes)
+                installRig2D(this.props.vm);
                 SPACE3D_EXTENSIONS.forEach(([id, create]) =>
                     this.props.vm.extensionManager.addBuiltinExtension(id, create()));
                 // plus: Cozier features are part of the editor, not add-ons: their blocks are always there
                 // (SLEEPR joins once an account is connected)
-                [ANIMATION_ID, PARTICLES_ID, PHYSICS_ID, DATA_ID, DEVICES_ID, STAGE_SCREENSHOTS_ID]
+                [ANIMATION_ID, RIG_ID, PARTICLES_ID, PHYSICS_ID, DATA_ID, DEVICES_ID, STAGE_SCREENSHOTS_ID]
                     .concat(SPACE3D_EXTENSIONS.map(([id]) => id))
                     .forEach(id => this.props.vm.extensionManager.loadExtensionIdSync(id));
                 const loadSleepr = () => {
