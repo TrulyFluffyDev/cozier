@@ -588,3 +588,289 @@ a:active, a:focus {
         transform: translateY(0);
     }
 }
+
+.page-title {
+    display: none;
+}
+
+/* ---------- Cozier: flat developer-tool page, like the editor ---------- */
+:global(html.cozier-addons.cozier-dark) {
+    --cz-frame: #08090b;
+    --cz-panel: #111318;
+    --cz-main: #16191f;
+    --cz-raised: #1c1f26;
+    --cz-hover: #23262e;
+    --cz-line: rgba(255, 255, 255, 0.085);
+    --cz-text: #e8eaef;
+    --cz-muted: #9aa1ad;
+}
+
+:global(html.cozier-addons.cozier-light) {
+    --cz-frame: #e6eaf0;
+    --cz-panel: #f4f6f9;
+    --cz-main: #ffffff;
+    --cz-raised: #eef1f5;
+    --cz-hover: #e6eaf0;
+    --cz-line: rgba(25, 35, 55, 0.12);
+    --cz-text: #1f2530;
+    --cz-muted: #667085;
+}
+
+:global(html.cozier-addons) body {
+    background: var(--cz-main);
+    color: var(--cz-text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 0.8125rem;
+}
+
+:global(html.cozier-addons) .section {
+    max-width: 52rem;
+}
+
+:global(html.cozier-addons) .header {
+    padding: 0 1rem;
+    border-bottom: 1px solid var(--cz-line);
+    background: var(--cz-panel);
+    box-shadow: none;
+}
+
+:global(html.cozier-addons) .header .section {
+    gap: 0.5rem;
+    height: 2.5rem;
+}
+
+:global(html.cozier-addons) .page-title {
+    display: block;
+    margin-right: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+:global(html.cozier-addons) .search-container {
+    flex: 1;
+    max-width: 22rem;
+    height: 1.625rem;
+    margin: 0;
+    border: 1px solid var(--cz-line);
+    border-radius: 0.25rem;
+    background: var(--cz-raised);
+}
+
+:global(html.cozier-addons) .search-container:focus-within {
+    border-color: var(--looks-secondary);
+    box-shadow: none;
+}
+
+:global(html.cozier-addons) .search-input {
+    flex: 1;
+    width: auto;
+    height: 100%;
+    padding: 0 0 0 0.5rem;
+    color: var(--cz-text);
+    font-size: 0.8125rem;
+}
+
+:global(html.cozier-addons) .search-button {
+    width: 1.625rem;
+    height: 100%;
+    background-size: 0.875rem;
+}
+
+:global(html.cozier-addons) .button,
+:global(html.cozier-addons) .feedback-button-outer {
+    height: 1.625rem;
+    padding: 0 0.625rem;
+    border: 1px solid var(--cz-line);
+    border-radius: 0.25rem;
+    background: var(--cz-raised);
+    color: var(--cz-text);
+    font-size: 0.75rem;
+    font-weight: 400;
+    text-decoration: none;
+    transition: none;
+}
+
+:global(html.cozier-addons) .feedback-button-outer {
+    margin-left: auto;
+}
+
+:global(html.cozier-addons) .feedback-button-inner {
+    font-weight: 400;
+}
+
+:global(html.cozier-addons) .button:hover,
+:global(html.cozier-addons) .feedback-button-outer:hover {
+    background: var(--cz-hover);
+}
+
+:global(html.cozier-addons) .addons {
+    padding: 0.5rem 1rem 1rem;
+}
+
+/* Groups read like collapsible sections */
+:global(html.cozier-addons) .addon-group-name {
+    margin: 0.75rem 0 0.25rem;
+    color: var(--cz-muted);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+:global(html.cozier-addons) .addon-group-name::after {
+    background: var(--cz-line);
+}
+
+/* Addons are rows in one list, a line between them */
+:global(html.cozier-addons) .addon {
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+    font-size: 0.8125rem;
+    border: 1px solid var(--cz-line);
+    border-top-width: 0;
+    border-radius: 0;
+    background: var(--cz-panel);
+}
+
+:global(html.cozier-addons) .addon-group-name + .addon {
+    border-top-width: 1px;
+    border-radius: 0.25rem 0.25rem 0 0;
+}
+
+:global(html.cozier-addons) .addon:last-child {
+    border-radius: 0 0 0.25rem 0.25rem;
+}
+
+:global(html.cozier-addons) .addon-header:hover {
+    background: var(--cz-raised);
+}
+
+:global(html.cozier-addons) .addon-header {
+    height: 2.25rem;
+    padding: 0 0.5rem;
+}
+
+:global(html.cozier-addons) .addon-details {
+    margin: 0;
+    padding: 0 0.75rem 0.625rem 3.25rem;
+}
+
+:global(html.cozier-addons) .addon-dirty {
+    box-shadow: inset 2px 0 0 var(--looks-secondary);
+}
+
+:global(html.cozier-addons) .addon-title-text {
+    font-size: 0.8125rem;
+    font-weight: 600;
+}
+
+:global(html.cozier-addons) .inline-description,
+:global(html.cozier-addons) .description,
+:global(html.cozier-addons) .credit-container {
+    color: var(--cz-muted);
+    font-size: 0.75rem;
+}
+
+:global(html.cozier-addons) .tag {
+    padding: 0 0.3125rem;
+    border-radius: 0.1875rem;
+    font-size: 0.625rem;
+    font-weight: 600;
+    line-height: 1rem;
+    text-transform: uppercase;
+}
+
+:global(html.cozier-addons) .switch {
+    transition: none;
+}
+
+:global(html.cozier-addons) .notice {
+    padding: 0.375rem 0.5rem;
+    border: 1px solid var(--cz-line);
+    border-radius: 0.25rem;
+    background: var(--cz-raised);
+    color: var(--cz-text);
+    font-size: 0.75rem;
+    font-weight: 400;
+}
+
+:global(html.cozier-addons) .setting-container {
+    gap: 0.25rem 1rem;
+}
+
+:global(html.cozier-addons) .setting-label {
+    color: var(--cz-text);
+    font-size: 0.75rem;
+    font-weight: 400;
+    text-transform: none;
+}
+
+:global(html.cozier-addons) .select-option {
+    padding: 0.125rem 0.5rem;
+    border-color: var(--cz-line);
+    background: var(--cz-raised);
+    font-size: 0.75rem;
+}
+
+:global(html.cozier-addons) input[type="text"],
+:global(html.cozier-addons) input[type="number"],
+:global(html.cozier-addons) input[type="color"],
+:global(html.cozier-addons) select {
+    border: 1px solid var(--cz-line);
+    border-radius: 0.25rem;
+    background: var(--cz-raised);
+    color: var(--cz-text);
+    font-size: 0.75rem;
+}
+
+:global(html.cozier-addons) .footer {
+    color: var(--cz-muted);
+    font-size: 0.75rem;
+}
+
+:global(html.cozier-addons) .dirty-outer {
+    background: var(--looks-secondary);
+}
+
+:global(html.cozier-addons) ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+:global(html.cozier-addons) ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 5px;
+    background: var(--cz-hover) padding-box;
+}
+
+:global(html.cozier-addons) .setting {
+    min-height: 1.75rem;
+    margin: 0.25rem 1.5rem 0.25rem 0;
+}
+
+:global(html.cozier-addons) .setting input[type="text"],
+:global(html.cozier-addons) .setting input[type="number"] {
+    width: 4.5rem;
+    height: 1.5rem;
+    padding: 0 0.375rem;
+}
+
+:global(html.cozier-addons) .setting input[type="color"] {
+    height: 1.5rem;
+    width: 4rem;
+}
+
+:global(html.cozier-addons) .reset-setting-button,
+:global(html.cozier-addons) .reset-setting-button[data-for-text-input="true"] {
+    height: 1.5rem;
+    padding: 0 0.25rem;
+    border-color: var(--cz-line);
+    border-radius: 0 0.25rem 0.25rem 0;
+    background: var(--cz-raised);
+}
+
+:global(html.cozier-addons) .reset-setting-button img {
+    width: 0.875rem;
+    height: 0.875rem;
+}

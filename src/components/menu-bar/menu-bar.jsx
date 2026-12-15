@@ -239,7 +239,8 @@ class MenuBar extends React.Component {
             'handleKeyPress',
             'handleRestoreOption',
             'getSaveToComputerHandler',
-            'restoreOptionMessage'
+            'restoreOptionMessage',
+            'handleClickAddons'
         ]);
     }
     componentDidMount () {
@@ -256,6 +257,9 @@ class MenuBar extends React.Component {
     componentWillUnmount () {
         document.removeEventListener('keydown', this.handleKeyPress);
         unregisterPlusActions(['newProject', 'openFile', 'saveProject', 'restorePoints', 'addonSettings']);
+    }
+    handleClickAddons () {
+        this.props.onClickAddonSettings();
     }
     handleClickNew () {
         // if the project is dirty, and user owns the project, we will autosave.
@@ -964,6 +968,17 @@ class MenuBar extends React.Component {
                         >
                             <div className={plusStyles.menuCommandButton}>
                                 <span>{'Focus'}</span>
+                            </div>
+                        </div>
+                    )}
+                    {this.props.isPlayerOnly || !this.props.onClickAddonSettings ? null : (
+                        <div
+                            className={classNames(styles.menuBarItem, styles.hoverable)}
+                            title="Addons: turn editor addons on and off"
+                            onClick={this.handleClickAddons}
+                        >
+                            <div className={plusStyles.menuCommandButton}>
+                                <span>{'Addons'}</span>
                             </div>
                         </div>
                     )}

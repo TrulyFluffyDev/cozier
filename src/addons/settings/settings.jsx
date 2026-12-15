@@ -63,6 +63,15 @@ document.title = `${settingsTranslations.title} - ${APP_NAME}`;
 const theme = detectTheme();
 applyGuiColors(theme);
 
+// Cozier: the same flat, developer-tool look as the editor (unless the Cozier look is turned off there)
+try {
+    if (localStorage.getItem('cozier:look') !== 'off') {
+        document.documentElement.classList.add('cozier-addons', theme.isDark() ? 'cozier-dark' : 'cozier-light');
+    }
+} catch (e) {
+    // storage blocked: keep the plain page
+}
+
 let _throttleTimeout;
 const postThrottledSettingsChange = store => {
     if (_throttleTimeout) {
@@ -1088,6 +1097,7 @@ class AddonSettingsComponent extends React.Component {
             <div className={styles.container}>
                 <div className={styles.header}>
                     <div className={styles.section}>
+                        <span className={styles.pageTitle}>{'Addons'}</span>
                         <div className={styles.searchContainer}>
                             <input
                                 className={styles.searchInput}
