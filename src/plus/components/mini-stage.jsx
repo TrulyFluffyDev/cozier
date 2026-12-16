@@ -6,6 +6,8 @@ import PropTypes from 'prop-types';
 import React, {useEffect} from 'react';
 
 import {setState} from '../store';
+import greenFlagIcon from '../../components/green-flag/icon--green-flag.svg';
+import stopIcon from '../../components/stop-all/icon--stop-all.svg';
 import styles from '../plus.css';
 
 /**
@@ -48,41 +50,22 @@ const MiniStageBar = ({vm, mode, title}) => (
             title="Green flag"
             onClick={() => vm.greenFlag()}
         >
-            <svg
-                viewBox="0 0 16 16"
-                width="14"
-                height="14"
-            >
-                <path
-                    d="M4.5 2.75v10.5L13 8z"
-                    fill="none"
-                    stroke="#3fb54e"
-                    strokeWidth="1.6"
-                    strokeLinejoin="round"
-                />
-            </svg>
+            <img
+                src={greenFlagIcon}
+                alt=""
+                draggable={false}
+            />
         </button>
         <button
             className={styles.miniButton}
             title="Stop"
             onClick={() => vm.stopAll()}
         >
-            <svg
-                viewBox="0 0 16 16"
-                width="14"
-                height="14"
-            >
-                <rect
-                    x="3.5"
-                    y="3.5"
-                    width="9"
-                    height="9"
-                    rx="1"
-                    fill="none"
-                    stroke="#e5484d"
-                    strokeWidth="1.6"
-                />
-            </svg>
+            <img
+                src={stopIcon}
+                alt=""
+                draggable={false}
+            />
         </button>
         <span className={styles.miniTitle}>{title || 'Stage'}</span>
         {mode === 'min' ? (
